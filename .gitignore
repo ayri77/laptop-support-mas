@@ -1,0 +1,19 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# секрети (ключі моделі й tracing) — лише локально; у репозиторії тільки шаблон .env.example
+.env
+
+# agent_state.db, trajectory.json і chroma_db/ здаються разом із роботою (вимога завдання);
+# службові файли SQLite — ні
+*.db-*
+*.sqlite3-*
+
+# журнал дій і прогони — генеруються
+actions.json
+runs/
+
+# дані справжнього ноутбука — ніколи не в репозиторії
+data/real/
