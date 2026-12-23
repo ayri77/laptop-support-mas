@@ -173,3 +173,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 23.12 | 1.2 get_inventory | 20 |
 | 23.12 | 1.2 compare_snapshots | 10 |
 | 23.12 | 1.2 disable_startup_item, а) файл дій | 20 |
+| 23.12 | 1.2 disable_startup_item, б) дії поверх знімка | 20 |

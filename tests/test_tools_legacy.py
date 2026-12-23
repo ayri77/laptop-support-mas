@@ -11,10 +11,12 @@ from tools_legacy import (
     CompareInput,
     InventoryInput,
     MetricsInput,
+    _apply_actions,
     _diff_section,
     _last_metrics_at,
     _matches,
     _snapshot_at,
+    _state_at,
     _summarize,
     inventory,
     inventory_changes,
@@ -325,3 +327,82 @@ class TestInventoryChanges:
         result = self.run(start, end)
         assert set(result["sections"]) == set(config.INVENTORY_SECTIONS)
         assert result["messages"] == [message]
+
+
+# Дії агента: Steam вимкнено 22.11 о 10:00, останній знімок того дня зроблено о 03:00.
+ACTION_AT = "2026-11-22T10:00:00+01:00"
+STEAM_OFF = {"action": "disable_startup", "name": "Steam", "reason": "грають рідко", "at": ACTION_AT}
+BEFORE = datetime(2026, 11, 22, 9, tzinfo=config.timezone)
+AFTER = datetime(2026, 11, 22, 11, tzinfo=config.timezone)
+
+
+def startup(state: dict) -> dict:
+    """Секція startup за назвою: {name: запис}."""
+    return {item["name"]: item for item in state["sections"]["startup"]}
+
+
+class TestApplyActions:
+    def test_disabled_and_marked(self):
+        snapshot = _snapshot_at(SnapshotSource().snapshots(), AFTER)
+        steam = startup(_apply_actions(snapshot, [STEAM_OFF], AFTER))["Steam"]
+        assert steam == {
+            **startup(snapshot)["Steam"],
+            "enabled": False,
+            "changed_by": "disable_startup",
+            "changed_at": ACTION_AT,
+        }
+
+    def test_snapshot_is_not_changed(self):
+        snapshot = _snapshot_at(SnapshotSource().snapshots(), AFTER)
+        _apply_actions(snapshot, [STEAM_OFF], AFTER)
+        assert startup(snapshot)["Steam"]["enabled"] is True
+
+
+class TestStateAt:
+    def test_without_actions_is_the_snapshot(self):
+        source = SnapshotSource()
+        assert _state_at(source, AFTER) == _snapshot_at(source.snapshots(), AFTER)
+
+    def test_after_action(self):
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        assert startup(_state_at(source, AFTER))["Steam"]["enabled"] is False
+
+    def test_before_action(self):
+        # минуле не переписується: до дії елемент ще ввімкнений
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        assert startup(_state_at(source, BEFORE))["Steam"]["enabled"] is True
+
+    def test_no_snapshot(self):
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        assert _state_at(source, datetime(2026, 10, 1, tzinfo=config.timezone)) is None
+
+
+class TestToolsSeeActions:
+    """inventory та inventory_changes беруть стан із _state_at, а не голий знімок."""
+
+    def test_inventory(self):
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        result = inventory(source, **InventoryInput(at=AFTER, sections=["startup"]).model_dump())
+        assert startup(result)["Steam"]["enabled"] is False
+
+    def test_changes_between_snapshots(self):
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        params = CompareInput(start=datetime(2026, 11, 20, 12), end=AFTER, sections=["startup"])
+        changed = inventory_changes(source, **params.model_dump())["sections"]["startup"]["changed"]
+        assert [(c["before"]["name"], c["before"]["enabled"], c["after"]["enabled"]) for c in changed] == [
+            ("Steam", True, False)
+        ]
+
+    def test_changes_within_one_snapshot(self):
+        # новий знімок між моментами не з'явився, але дія була: про неї треба сказати
+        source = SnapshotSource()
+        source.add_action(STEAM_OFF)
+        params = CompareInput(start=BEFORE, end=AFTER, sections=["startup"])
+        result = inventory_changes(source, **params.model_dump())
+        assert [c["after"]["name"] for c in result["sections"].get("startup", {}).get("changed", [])] == ["Steam"]
+        assert result["messages"] == []

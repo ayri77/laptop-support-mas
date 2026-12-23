@@ -4,6 +4,7 @@
 Інструментами для агентів ці функції робить mcp_server.py.
 """
 
+import copy
 from datetime import datetime
 from typing import Annotated, Any, get_args
 
@@ -158,6 +159,30 @@ def _snapshot_at(snapshots: list[dict], moment: datetime) -> dict | None:
     return max(valid, key=lambda s: datetime.fromisoformat(s["collected_at"]), default=None)
 
 
+def _apply_actions(snapshot: dict, actions: list[dict], moment: datetime) -> dict:
+    """Копія знімка з накладеними діями, виконаними не пізніше за moment; сам знімок не змінюється.
+
+    Змінений запис позначено полями changed_by (яка дія) і changed_at (коли): видно, що цей стан
+    узято не зі знімка, а з дії агента.
+    """
+    result = copy.deepcopy(snapshot)
+    for action in actions:
+        if datetime.fromisoformat(action["at"]) > moment or action["action"] != "disable_startup":
+            continue
+        for item in result["sections"]["startup"]:
+            if item["name"] == action["name"]:
+                item.update({"enabled": False, "changed_by": action["action"], "changed_at": action["at"]})
+    return result
+
+
+def _state_at(source: SnapshotSource, moment: datetime) -> dict | None:
+    """Стан системи на moment: найближчий знімок разом із діями агента; знімка немає — None."""
+    snapshot = _snapshot_at(source.snapshots(), moment)
+    if snapshot is None:
+        return None
+    return _apply_actions(snapshot, source.actions(), moment)
+
+
 def _matches(record: dict, fields: list[str], query: str) -> bool:
     """Чи містить хоч одне текстове поле запису query (без урахування регістру)."""
     values = [record.get(field) for field in fields]
@@ -180,8 +205,8 @@ def _moment_info(at: datetime, snapshot: dict | None) -> dict:
 
 
 def inventory(source: SnapshotSource, at: datetime, sections: list[str], query: str | None) -> dict:
-    """Записи по секціях із найсвіжішого знімка, зробленого не пізніше за at."""
-    snapshot = _snapshot_at(source.snapshots(), at)
+    """Записи по секціях зі стану системи на момент at: найсвіжіший знімок разом із діями агента."""
+    snapshot = _state_at(source, at)
     messages = []
     result = {**_moment_info(at, snapshot), "sections": {}, "query": query, "messages": messages}
 
@@ -255,10 +280,9 @@ def _diff_section(old: list[dict], new: list[dict], key: str) -> dict:
 
 
 def inventory_changes(source: SnapshotSource, start: datetime, end: datetime, sections: list[str]) -> dict:
-    """Що додано, видалено і змінено по секціях між знімками на моменти start і end."""
-    snapshots = source.snapshots()
-    old = _snapshot_at(snapshots, start)
-    new = _snapshot_at(snapshots, end)
+    """Що додано, видалено і змінено по секціях між станами системи на моменти start і end."""
+    old = _state_at(source, start)
+    new = _state_at(source, end)
     messages = []
     result = {"start": _moment_info(start, old), "end": _moment_info(end, new), "sections": {}, "messages": messages}
 
@@ -273,7 +297,8 @@ def inventory_changes(source: SnapshotSource, start: datetime, end: datetime, se
     for moment in ("start", "end"):
         if result[moment]["stale"]:
             messages.append(f"Знімок на момент {moment} застарілий")
-    if old["collected_at"] == new["collected_at"]:
+    # порівнюємо стани цілком, а не дати знімків: на тому самому знімку могла з'явитися дія агента
+    if old == new:
         messages.append("Після знімка на момент start нових знімків не було")
         return result
 
