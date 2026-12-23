@@ -12,6 +12,9 @@ CASE_DIR = PROJECT_DIR / "data" / "sample_case"
 METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
 
+# Дії агента над системою. Знімки кейсу не змінюються ніколи: дії лежать окремо, у git файл не йде.
+ACTIONS_PATH = PROJECT_DIR / "actions.json"
+
 
 # ============================== Формат даних ==============================
 

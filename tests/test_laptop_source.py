@@ -1,4 +1,4 @@
-"""Специфікація джерела даних (крок 1.1)."""
+"""Специфікація джерела даних (крок 1.1) і файлу дій (крок 1.2)."""
 
 import json
 
@@ -79,3 +79,62 @@ class TestSnapshotSource:
         source = SnapshotSource(inventory_path=tmp_path / "inventory.json")
         with pytest.raises(DataSourceError, match="inventory.json"):
             source.snapshots()
+
+
+STEAM = {"action": "disable_startup", "name": "Steam", "reason": "грають рідко"}
+DOCKER = {"action": "disable_startup", "name": "Docker Desktop", "reason": "потрібен раз на тиждень"}
+
+
+class TestActions:
+    def test_no_file_means_no_actions(self, actions_file):
+        assert SnapshotSource().actions() == []
+        assert not actions_file.exists()
+
+    def test_reads_file(self, actions_file):
+        actions_file.write_text(json.dumps({"actions": [STEAM, DOCKER]}), encoding="utf-8")
+        assert SnapshotSource().actions() == [STEAM, DOCKER]
+
+    @pytest.mark.parametrize("text", ['{"actions": [', '{"other": []}', '{"actions": null}'])
+    def test_broken_file_is_an_error(self, actions_file, text):
+        actions_file.write_text(text, encoding="utf-8")
+        with pytest.raises(DataSourceError, match="actions"):
+            SnapshotSource().actions()
+
+    @pytest.mark.parametrize("text", ['{"actions": [', '{"other": []}'])
+    def test_message_hides_folder(self, actions_file, text):
+        actions_file.write_text(text, encoding="utf-8")
+        with pytest.raises(DataSourceError) as error:
+            SnapshotSource().actions()
+        assert actions_file.parent.name not in str(error.value)
+
+
+class TestAddAction:
+    def test_first_action_creates_file(self, actions_file):
+        SnapshotSource().add_action(STEAM)
+        assert json.loads(actions_file.read_text(encoding="utf-8")) == {"actions": [STEAM]}
+
+    def test_next_action_is_added(self, actions_file):
+        source = SnapshotSource()
+        source.add_action(STEAM)
+        source.add_action(DOCKER)
+        assert source.actions() == [STEAM, DOCKER]
+
+    def test_file_is_readable(self, actions_file):
+        # файл відкриває й людина: кирилиця без кодів \uXXXX, кожне поле з нового рядка
+        SnapshotSource().add_action(STEAM)
+        text = actions_file.read_text(encoding="utf-8")
+        assert "грають рідко" in text
+        assert len(text.splitlines()) > 5
+
+    def test_broken_file_is_not_overwritten(self, actions_file):
+        actions_file.write_text('{"actions": [', encoding="utf-8")
+        with pytest.raises(DataSourceError):
+            SnapshotSource().add_action(STEAM)
+        assert actions_file.read_text(encoding="utf-8") == '{"actions": ['
+
+    def test_failed_write_keeps_old_actions(self, actions_file):
+        source = SnapshotSource()
+        source.add_action(STEAM)
+        with pytest.raises(TypeError):
+            source.add_action({"at": object()})  # такого JSON не вміє записати
+        assert source.actions() == [STEAM]
