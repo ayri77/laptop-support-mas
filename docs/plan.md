@@ -45,8 +45,8 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | # | Крок | Бали | Статус |
 |---|---|---|---|
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
-| 1 | MCP-сервер (Завд. 3) | 35 | 🔄 1.1 ✅, 1.2 ✅, 1.3 ✅, 1.4 ✅, 1.5 ✅, 1.6: підключення ✅, модель ✅, далі демо |
-| 2 | MAS у LangGraph (Завд. 1) | 30 | ⏳ |
+| 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
+| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 далі 2.1 |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ⏳ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
@@ -61,7 +61,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 1.3 | Resources: які дані є (`data_summary` з ДЗ №2), які елементи автозапуску захищені | 5 |
 | 1.4 | Prompt: шаблон звіту користувачеві | 4 |
 | 1.5 | `test_mcp_server.py`: щонайменше 6 async-тестів; вивід прогону — `docs/test_mcp_server_output.txt`, перед здачею оновити | 8 |
-| 1.6 | Підключення через `MultiServerMCPClient`, демо на 2+ запитах | 8 |
+| 1.6 | Підключення через `MultiServerMCPClient`, демо на 2+ запитах: `demo_mcp.py`, вивід — `docs/demo_mcp_output.txt` | 8 |
 
 ### Крок 2. MAS — 30 балів
 
@@ -184,3 +184,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 23.12 | 1.4 laptop_report | 10 |
 | 23.12 | 1.6 а) mcp_client.py | 10 |
 | 23.12 | 1.6 б) llm.py | 10 |
+| 23.12 | 1.6 в) demo_mcp.py | 15 |
