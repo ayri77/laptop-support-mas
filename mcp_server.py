@@ -1,0 +1,83 @@
+"""MCP-сервер ноутбука: інструменти, які агенти викликають через протокол MCP.
+
+Запуск: python mcp_server.py (stdio). Самі розрахунки — в tools_legacy.py, дані — в laptop_source.py.
+"""
+
+from collections.abc import Callable
+from typing import Annotated
+
+from mcp.server.fastmcp import FastMCP
+from pydantic import BaseModel, Field, ValidationError
+from pydantic.fields import FieldInfo
+
+import tools_legacy
+from laptop_source import DataSourceError, SnapshotSource
+from tools_legacy import MetricsInput
+
+mcp = FastMCP(
+    name="laptop_support",
+    instructions="Стан ноутбука: навантаження, склад системи, зміни між знімками, автозапуск.",
+)
+
+# Звідки інструменти беруть дані. Збирач із справжнього ноутбука став би сюди.
+SOURCE = SnapshotSource()
+
+
+# ============================== Спільне для інструментів ==============================
+
+
+def _about(schema: type[BaseModel], field: str) -> FieldInfo:
+    """Опис параметра для моделі: той самий текст, що й у схемі."""
+    return Field(description=schema.model_fields[field].description)
+
+
+def _validation_text(error: ValidationError) -> str:
+    """Помилки перевірки одним рядком: «поле: що не так; поле: що не так»."""
+    parts = []
+    for item in error.errors():
+        field = ".".join(str(part) for part in item["loc"])
+        # для власних перевірок Pydantic додає до тексту «Value error, »; тут він зайвий
+        parts.append(f"{field}: {item['msg'].removeprefix('Value error, ')}")
+    return "; ".join(parts)
+
+
+def _run_tool(schema: type[BaseModel], function: Callable[..., dict], **arguments) -> dict:
+    """Перевірити аргументи за схемою й виконати function(SOURCE, ...).
+
+    Очікувану помилку (хибні аргументи, немає даних) повертаємо як {"error": текст}: модель прочитає
+    її й виправить запит. Решту винятків не ловимо: це помилка в коді, її має бути видно.
+    """
+    try:
+        params = schema(**arguments)
+    except ValidationError as e:
+        return {"error": _validation_text(e)}
+
+    try:
+        # саме перевірені значення: у params дати вже datetime, а в arguments ще рядки
+        return function(SOURCE, **params.model_dump())
+    except DataSourceError as e:
+        return {"error": str(e)}
+
+
+# ============================== Інструменти ==============================
+
+
+@mcp.tool()
+def get_resource_metrics(
+    start: Annotated[str, _about(MetricsInput, "start")],
+    end: Annotated[str, _about(MetricsInput, "end")],
+    metrics: Annotated[list[str], _about(MetricsInput, "metrics")] = [],  # noqa: B006 — список лише читаємо
+) -> dict:
+    """Зведена статистика (min, max, avg) використання процесора, пам'яті та диска за період.
+
+    Використовуй, коли користувач питає про навантаження або використання ресурсів за певний час.
+    Запитуй лише ті метрики, які потрібні для відповіді. Якщо даних за період немає, причину
+    пояснює поле messages. Поле last_sample_at — час останнього наявного заміру; якщо за період
+    даних немає, назви його. Якщо запит хибний, відповідь містить лише поле error: виправ
+    параметри й спробуй ще раз.
+    """
+    return _run_tool(MetricsInput, tools_legacy.resource_metrics, start=start, end=end, metrics=metrics)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
