@@ -1,5 +1,6 @@
 """Налаштування проєкту. Файл росте разом із кроками: тут лише те, чим код уже користується."""
 
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -13,7 +14,8 @@ METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
 
 # Дії агента над системою. Знімки кейсу не змінюються ніколи: дії лежать окремо, у git файл не йде.
-ACTIONS_PATH = PROJECT_DIR / "actions.json"
+# Змінну LAPTOP_ACTIONS_PATH задає mcp_client.py: сервер працює окремим процесом і має писати в той самий файл.
+ACTIONS_PATH = Path(os.environ.get("LAPTOP_ACTIONS_PATH", PROJECT_DIR / "actions.json"))
 
 
 # ============================== Формат даних ==============================
