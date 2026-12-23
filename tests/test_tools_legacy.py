@@ -8,13 +8,16 @@ from pydantic import ValidationError
 import config
 from laptop_source import SnapshotSource
 from tools_legacy import (
+    CompareInput,
     InventoryInput,
     MetricsInput,
+    _diff_section,
     _last_metrics_at,
     _matches,
     _snapshot_at,
     _summarize,
     inventory,
+    inventory_changes,
     resource_metrics,
 )
 
@@ -207,3 +210,118 @@ class TestInventory:
     def test_age_at_threshold_is_fresh(self, monkeypatch):
         monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", 1)
         assert self.run(datetime(2026, 10, 22, 4))["stale"] is False
+
+
+class TestCompareInput:
+    @pytest.mark.parametrize("end", [datetime(2026, 10, 23, 14, 50), datetime(2026, 10, 23, 14, 55)])
+    def test_start_not_before_end(self, end):
+        with pytest.raises(ValidationError, match="start має бути раніше за end"):
+            CompareInput(start=datetime(2026, 10, 23, 14, 55), end=end)
+
+    def test_future(self):
+        with pytest.raises(ValidationError, match="раніше за поточний час"):
+            CompareInput(start=START, end=config.now() + timedelta(hours=1))
+
+    def test_end_is_now_by_default(self, monkeypatch):
+        monkeypatch.setattr(config, "FIXED_NOW", datetime(2026, 11, 23, 8, tzinfo=config.timezone))
+        assert CompareInput(start=START).end == datetime(2026, 11, 23, 8, tzinfo=config.timezone)
+
+    def test_sections_normalized(self):
+        assert CompareInput(start=START, end=END, sections=["DRIVERS", "drivers"]).sections == ["drivers"]
+
+
+GPU = {"name": "GPU", "version": "566.36"}
+GPU_REORDERED = {"version": "566.36", "name": "GPU"}
+GPU_UPDATED = {"name": "GPU", "version": "566.37"}
+GPU_NO_VERSION = {"name": "GPU"}
+WIFI = {"name": "Wi-Fi", "version": "23.80.0.4"}
+
+
+class TestDiffSection:
+    @pytest.mark.parametrize(
+        "old, new, changes",
+        [
+            pytest.param([GPU, WIFI], [GPU, WIFI], {}, id="no-changes"),
+            pytest.param([GPU, WIFI], [WIFI, GPU], {}, id="records-reordered"),
+            pytest.param([GPU], [GPU_REORDERED], {}, id="fields-reordered"),
+            pytest.param([], [WIFI, GPU], {"added": [WIFI, GPU]}, id="added"),
+            pytest.param([GPU, WIFI], [WIFI], {"removed": [GPU]}, id="removed"),
+            pytest.param([GPU], [GPU_UPDATED], {"changed": [{"before": GPU, "after": GPU_UPDATED}]}, id="changed"),
+            pytest.param(
+                [GPU], [GPU_NO_VERSION], {"changed": [{"before": GPU, "after": GPU_NO_VERSION}]}, id="field-lost"
+            ),
+        ],
+    )
+    def test_diff(self, old, new, changes):
+        assert _diff_section(old, new, "name") == {"added": [], "removed": [], "changed": [], **changes}
+
+
+class TestInventoryChanges:
+    def run(self, start, end, **arguments):
+        params = CompareInput(start=start, end=end, **arguments)
+        return inventory_changes(SnapshotSource(), **params.model_dump())
+
+    def test_changes(self):
+        result = self.run(datetime(2026, 11, 9, 12), datetime(2026, 11, 16, 12), sections=["drivers", "startup"])
+        assert result == {
+            "start": {
+                "at": "2026-11-09T12:00:00+01:00",
+                "snapshot_at": "2026-11-09T03:00:00+01:00",
+                "age_hours": 9.0,
+                "stale": False,
+            },
+            "end": {
+                "at": "2026-11-16T12:00:00+01:00",
+                "snapshot_at": "2026-11-16T03:00:00+01:00",
+                "age_hours": 9.0,
+                "stale": False,
+            },
+            "sections": {
+                "drivers": {
+                    "added": [],
+                    "removed": [],
+                    "changed": [
+                        {
+                            "before": {"device": "GPU (discrete)", "provider": "NVIDIA", "version": "566.36"},
+                            "after": {"device": "GPU (discrete)", "provider": "NVIDIA", "version": "572.16"},
+                        }
+                    ],
+                },
+                "startup": {
+                    "added": [{"name": "Steam", "command": "steam.exe -silent", "enabled": True}],
+                    "removed": [{"name": "Notion", "command": "Notion.exe --startup", "enabled": True}],
+                    "changed": [],
+                },
+            },
+            "messages": [],
+        }
+
+    @pytest.mark.parametrize(
+        "start, end, message",
+        [
+            (datetime(2026, 10, 1, 12), datetime(2026, 11, 1, 12), "На момент start знімків інвентаризації немає"),
+            (datetime(2026, 10, 1, 12), datetime(2026, 10, 5, 12), "На момент end знімків інвентаризації немає"),
+            (
+                datetime(2026, 11, 16, 5),
+                datetime(2026, 11, 16, 12),
+                "Після знімка на момент start нових знімків не було",
+            ),
+        ],
+    )
+    def test_nothing_to_compare(self, start, end, message):
+        result = self.run(start, end)
+        assert result["sections"] == {}
+        assert result["messages"] == [message]
+
+    @pytest.mark.parametrize(
+        "max_age, start, end, message",
+        [
+            (12, datetime(2026, 10, 22, 12), datetime(2026, 10, 23, 20), "Знімок на момент end застарілий"),
+            (3, datetime(2026, 11, 21, 8), datetime(2026, 11, 22, 5), "Знімок на момент start застарілий"),
+        ],
+    )
+    def test_stale_is_still_compared(self, monkeypatch, max_age, start, end, message):
+        monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", max_age)
+        result = self.run(start, end)
+        assert set(result["sections"]) == set(config.INVENTORY_SECTIONS)
+        assert result["messages"] == [message]

@@ -12,7 +12,7 @@ from pydantic.fields import FieldInfo
 
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
-from tools_legacy import InventoryInput, MetricsInput
+from tools_legacy import CompareInput, InventoryInput, MetricsInput
 
 mcp = FastMCP(
     name="laptop_support",
@@ -99,6 +99,28 @@ def get_inventory(
     if at is not None:
         arguments["at"] = at
     return _run_tool(InventoryInput, tools_legacy.inventory, **arguments)
+
+
+@mcp.tool()
+def compare_snapshots(
+    start: Annotated[str, _about(CompareInput, "start")],
+    end: Annotated[str | None, _about(CompareInput, "end")] = None,
+    sections: Annotated[list[str], _about(CompareInput, "sections")] = [],  # noqa: B006 — список лише читаємо
+) -> dict:
+    """Порівнює опис системи ноутбука на два моменти: що додано, видалено і змінено по секціях.
+
+    Секції: залізо, ОС, драйвери, програми, автозапуск, служби. Використовуй, коли користувач питає,
+    що змінилося за період: що встановлено чи видалено, коли оновився драйвер або ОС, що з'явилося в
+    автозапуску. Якщо потрібен повний перелік на один момент, а не зміни, використовуй get_inventory.
+    Для кожного моменту береться найсвіжіший знімок, зроблений не пізніше за нього. Повертає по
+    секціях списки added, removed і changed; змінений запис подано парою before/after. Записи без
+    змін не повертаються. Якщо порівняти неможливо або знімок застарілий, причину пояснює поле
+    messages. Якщо запит хибний, відповідь містить лише поле error: виправ параметри й спробуй ще раз.
+    """
+    arguments = {"start": start, "sections": sections}
+    if end is not None:
+        arguments["end"] = end
+    return _run_tool(CompareInput, tools_legacy.inventory_changes, **arguments)
 
 
 if __name__ == "__main__":

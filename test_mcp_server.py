@@ -9,9 +9,10 @@ import mcp_server
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
 from mcp_server import _run_tool, mcp
-from tools_legacy import InventoryInput, MetricsInput
+from tools_legacy import CompareInput, InventoryInput, MetricsInput
 
 HOUR = {"start": "2026-11-21 14:00:00", "end": "2026-11-21 15:00:00"}
+WEEK = {"start": "2026-11-09 12:00:00", "end": "2026-11-16 12:00:00"}
 
 
 async def call(name: str, arguments: dict) -> dict:
@@ -119,3 +120,31 @@ class TestGetInventory:
         result = await call("get_inventory", {})
         assert set(result) == {"error"}
         assert "inventory.json" in result["error"]
+
+
+class TestCompareSnapshots:
+    async def test_registered(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        schema = tools["compare_snapshots"].inputSchema
+        assert set(schema["properties"]) == {"start", "end", "sections"}
+        assert schema.get("required", []) == ["start"]
+        assert all("description" in field for field in schema["properties"].values())
+
+    async def test_same_answer_as_function(self):
+        arguments = {**WEEK, "sections": ["drivers", "startup"]}
+        expected = tools_legacy.inventory_changes(SnapshotSource(), **CompareInput(**arguments).model_dump())
+        assert await call("compare_snapshots", arguments) == expected
+
+    async def test_all_sections_by_default(self):
+        result = await call("compare_snapshots", WEEK)
+        assert set(result["sections"]) == set(config.INVENTORY_SECTIONS)
+
+    @pytest.mark.parametrize("arguments", [{}, {"end": None}])
+    async def test_end_is_now_by_default(self, arguments):
+        result = await call("compare_snapshots", {"start": WEEK["start"], **arguments})
+        assert "error" not in result
+        assert result["end"]["at"] == config.now().isoformat()
+
+    async def test_start_after_end(self):
+        result = await call("compare_snapshots", {"start": WEEK["end"], "end": WEEK["start"]})
+        assert result == {"error": "end: start має бути раніше за end: моменти порівняння не можуть збігатися"}

@@ -203,3 +203,81 @@ def inventory(source: SnapshotSource, at: datetime, sections: list[str], query: 
     if query and not any(result["sections"].values()):
         messages.append("За запитом нічого не знайдено")
     return result
+
+
+# ============================== Порівняння знімків ==============================
+
+
+class CompareInput(BaseModel):
+    """Параметри для запиту порівняння двох знімків інвентаризацій"""
+
+    start: LocalDatetime = Field(
+        description="Момент часу на який отримати першу інвентаризацію (наприклад 2026-11-21 14:00:00). Час місцевий, не вказуй часовий зсув."
+    )
+    end: LocalDatetime = Field(
+        default_factory=config.now,
+        validate_default=True,
+        description="Момент часу на який отримати другу інвентаризацію для порівняння (наприклад 2026-11-22 14:00:00). Час місцевий, не вказуй часовий зсув. Якщо не передано - поточний момент.",
+    )
+    sections: list[ALL_INVENTORY] = Field(
+        default=[],
+        description="Перелік секцій, які потрібно порівняти (hardware, os, drivers, software, startup, services). Пустий перелік - всі секції",
+    )
+
+    @field_validator("sections", mode="before")
+    @classmethod
+    def normalize_sections(cls, v: Any) -> list[str]:
+        """Нормалізація секцій: перевести в нижній регістр та перевірити на валідність"""
+        return _normalize_choices(v, get_args(ALL_INVENTORY), "секції")
+
+    @field_validator("end")
+    @classmethod
+    def validate_dates(cls, v: datetime, info: ValidationInfo) -> datetime:
+        """Перевірка дат на те, щоб початок був раніше за кінець"""
+        start = info.data.get("start")
+        if start is not None and start >= v:
+            raise ValueError("start має бути раніше за end: моменти порівняння не можуть збігатися")
+        return v
+
+
+def _diff_section(old: list[dict], new: list[dict], key: str) -> dict:
+    """Порівняння двох секцій інвентаризації: додані, видалені та змінені записи."""
+    # словники за ключем: запис з іншого знімка знаходимо одразу, порядок записів не важливий
+    old_by_key = {r[key]: r for r in old}
+    new_by_key = {r[key]: r for r in new}
+    return {
+        "added": [r for r in new if r[key] not in old_by_key],
+        "removed": [r for r in old if r[key] not in new_by_key],
+        "changed": [
+            {"before": old_by_key[r[key]], "after": r} for r in new if r[key] in old_by_key and old_by_key[r[key]] != r
+        ],
+    }
+
+
+def inventory_changes(source: SnapshotSource, start: datetime, end: datetime, sections: list[str]) -> dict:
+    """Що додано, видалено і змінено по секціях між знімками на моменти start і end."""
+    snapshots = source.snapshots()
+    old = _snapshot_at(snapshots, start)
+    new = _snapshot_at(snapshots, end)
+    messages = []
+    result = {"start": _moment_info(start, old), "end": _moment_info(end, new), "sections": {}, "messages": messages}
+
+    # спершу end: якщо знімка немає на end, то на раніший start його немає й поготів
+    if new is None:
+        messages.append("На момент end знімків інвентаризації немає")
+        return result
+    if old is None:
+        messages.append("На момент start знімків інвентаризації немає")
+        return result
+
+    for moment in ("start", "end"):
+        if result[moment]["stale"]:
+            messages.append(f"Знімок на момент {moment} застарілий")
+    if old["collected_at"] == new["collected_at"]:
+        messages.append("Після знімка на момент start нових знімків не було")
+        return result
+
+    for section in sections or INVENTORY_SECTIONS:
+        key = INVENTORY_SECTIONS[section]["key"]
+        result["sections"][section] = _diff_section(old["sections"][section], new["sections"][section], key)
+    return result
