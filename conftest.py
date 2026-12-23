@@ -18,3 +18,13 @@ def actions_file(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ACTIONS_PATH", path)
     monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource())
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_real_env(tmp_path, monkeypatch):
+    """Справжній .env і ключ OpenAI тестам недоступні: жоден тест не може звернутися до моделі."""
+    monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
+    for name in ("OPENAI_API_KEY", "OPENAI_MODEL"):
+        # спершу setenv: так monkeypatch запам'ятає змінну і прибере її після тесту, навіть якщо її задасть .env тесту
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)

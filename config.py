@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 # ============================== Шляхи ==============================
 
 PROJECT_DIR = Path(__file__).resolve().parent
+ENV_PATH = PROJECT_DIR / ".env"
 CASE_DIR = PROJECT_DIR / "data" / "sample_case"
 METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
@@ -61,3 +62,11 @@ FIXED_NOW: datetime | None = datetime(2026, 11, 22, 12, 0, tzinfo=timezone)
 def now() -> datetime:
     """Єдине джерело «зараз» для всього проєкту."""
     return FIXED_NOW or datetime.now(timezone)
+
+
+# ============================== Модель ==============================
+
+LLM_MODEL = "gpt-6-luna"  # типова; іншу можна задати в .env: OPENAI_MODEL
+LLM_REASONING_EFFORT = "low"
+LLM_TIMEOUT_S = 60  # на один запит
+LLM_MAX_RETRIES = 2
