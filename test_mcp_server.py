@@ -148,3 +148,33 @@ class TestCompareSnapshots:
     async def test_start_after_end(self):
         result = await call("compare_snapshots", {"start": WEEK["end"], "end": WEEK["start"]})
         assert result == {"error": "end: start має бути раніше за end: моменти порівняння не можуть збігатися"}
+
+
+class TestDisableStartupItem:
+    STEAM_REASON = "ігровий клієнт, для роботи не потрібен"
+
+    async def test_registered(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        schema = tools["disable_startup_item"].inputSchema
+        assert schema.get("required", []) == ["name", "reason"]
+        assert all("description" in field for field in schema["properties"].values())
+
+    async def test_action_is_recorded(self):
+        result = await call("disable_startup_item", {"name": "Steam", "reason": self.STEAM_REASON})
+        assert result["status"] == "disabled"
+        assert [(a["name"], a["reason"]) for a in mcp_server.SOURCE.actions()] == [("Steam", self.STEAM_REASON)]
+
+    async def test_inventory_shows_it(self):
+        await call("disable_startup_item", {"name": "Steam", "reason": self.STEAM_REASON})
+        result = await call("get_inventory", {"sections": ["startup"], "query": "steam"})
+        assert [item["enabled"] for item in result["sections"]["startup"]] == [False]
+
+    async def test_protected(self):
+        result = await call("disable_startup_item", {"name": "SecurityHealth", "reason": "прошу вимкнути"})
+        assert result["status"] == "protected"
+        assert mcp_server.SOURCE.actions() == []
+
+    async def test_missing_file(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource(inventory_path=tmp_path / "inventory.json"))
+        result = await call("disable_startup_item", {"name": "Steam", "reason": self.STEAM_REASON})
+        assert set(result) == {"error"}

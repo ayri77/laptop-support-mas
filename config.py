@@ -43,6 +43,10 @@ ALL_INVENTORY = Literal[tuple(INVENTORY_SECTIONS)]
 MAX_SNAPSHOT_AGE_HOURS = 24 * 3
 RETURN_STALE_INVENTORY = True
 
+# Елементи автозапуску, які disable_startup_item не вимикає ніколи, хоч би хто просив: модель чи людина.
+# Правило в коді, а не в промпті: модель не може його обійти.
+PROTECTED_STARTUP_ITEMS = ("SecurityHealth",)
+
 
 # ============================== Час ==============================
 

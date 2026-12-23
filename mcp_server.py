@@ -12,7 +12,7 @@ from pydantic.fields import FieldInfo
 
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
-from tools_legacy import CompareInput, InventoryInput, MetricsInput
+from tools_legacy import CompareInput, DisableStartupInput, InventoryInput, MetricsInput
 
 mcp = FastMCP(
     name="laptop_support",
@@ -121,6 +121,24 @@ def compare_snapshots(
     if end is not None:
         arguments["end"] = end
     return _run_tool(CompareInput, tools_legacy.inventory_changes, **arguments)
+
+
+@mcp.tool()
+def disable_startup_item(
+    name: Annotated[str, _about(DisableStartupInput, "name")],
+    reason: Annotated[str, _about(DisableStartupInput, "reason")],
+) -> dict:
+    """Вимикає програму в автозапуску: вона не стартуватиме сама під час входу в систему.
+
+    Програма лишається встановленою, запустити її можна вручну. Це дія, а не читання даних: вона
+    змінює систему, тож виконується лише після підтвердження користувача. Викликай, тільки коли
+    користувач просить вимкнути елемент автозапуску або погодився на це. Назву бери з get_inventory,
+    секція startup. Повертає status: disabled — вимкнено; already_disabled — уже вимкнений;
+    protected — елемент захищений і не вимикається ніколи; not_found — такого елемента немає, а поле
+    available перелічує, що в автозапуску є. Змінює щось лише disabled. Якщо відповідь містить лише
+    поле error, нічого не змінено.
+    """
+    return _run_tool(DisableStartupInput, tools_legacy.disable_startup, name=name, reason=reason)
 
 
 if __name__ == "__main__":

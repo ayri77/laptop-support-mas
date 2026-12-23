@@ -306,3 +306,47 @@ def inventory_changes(source: SnapshotSource, start: datetime, end: datetime, se
         key = INVENTORY_SECTIONS[section]["key"]
         result["sections"][section] = _diff_section(old["sections"][section], new["sections"][section], key)
     return result
+
+
+# ============================== Вимкнення автозапуску ==============================
+
+
+class DisableStartupInput(BaseModel):
+    """Параметри вимкнення елемента автозапуску"""
+
+    name: str = Field(
+        description="Назва елемента автозапуску так, як її повертає get_inventory (поле name секції startup), наприклад 'Steam'."
+    )
+    reason: str = Field(
+        description=(
+            "Чому вимкнути саме цей елемент: що це за програма і чому вона зайва в автозапуску, "
+            "одним реченням і з опорою на дані. Загальні фрази на кшталт «згідно з планом» чи "
+            "«для оптимізації» не годяться: це пояснення побачить користувач, коли вирішуватиме, чи погодитися."
+        )
+    )
+
+
+def disable_startup(source: SnapshotSource, name: str, reason: str) -> dict:
+    """Вимкнути елемент автозапуску: записати дію; якщо вимикати нічого чи не можна — лише пояснити status."""
+    now = config.now()
+    state = _state_at(source, now)
+    items = state["sections"]["startup"] if state else []
+    # назву порівнюємо без урахування регістру, а записуємо так, як вона є в знімку
+    found = next((item for item in items if item["name"].casefold() == name.strip().casefold()), None)
+
+    result = {"name": found["name"] if found else name, "status": None, "at": now.isoformat(), "messages": []}
+    if found is None:
+        result["status"] = "not_found"
+        result["available"] = [item["name"] for item in items]
+        result["messages"].append("Такого елемента в автозапуску немає: нічого не змінено")
+    elif found["name"].casefold() in {item.casefold() for item in config.PROTECTED_STARTUP_ITEMS}:
+        result["status"] = "protected"
+        result["messages"].append("Елемент захищений і не вимикається: нічого не змінено")
+    elif not found["enabled"]:
+        result["status"] = "already_disabled"
+        result["messages"].append("Елемент уже вимкнений: нічого не змінено")
+    else:
+        source.add_action({"action": "disable_startup", "name": found["name"], "reason": reason, "at": now.isoformat()})
+        result["status"] = "disabled"
+        result["messages"].append("Елемент вимкнено: під час наступного входу в систему він не запуститься")
+    return result

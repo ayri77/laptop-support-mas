@@ -18,6 +18,7 @@ from tools_legacy import (
     _snapshot_at,
     _state_at,
     _summarize,
+    disable_startup,
     inventory,
     inventory_changes,
     resource_metrics,
@@ -406,3 +407,47 @@ class TestToolsSeeActions:
         result = inventory_changes(source, **params.model_dump())
         assert [c["after"]["name"] for c in result["sections"].get("startup", {}).get("changed", [])] == ["Steam"]
         assert result["messages"] == []
+
+
+class TestDisableStartup:
+    REASON = "стартує з системою, а грають рідко"
+
+    def test_disabled(self):
+        source = SnapshotSource()
+        result = disable_startup(source, "Steam", self.REASON)
+        now = config.now().isoformat()
+        assert (result["status"], result["name"], result["at"]) == ("disabled", "Steam", now)
+        assert source.actions() == [{"action": "disable_startup", "name": "Steam", "reason": self.REASON, "at": now}]
+
+    def test_name_as_in_snapshot(self):
+        source = SnapshotSource()
+        assert disable_startup(source, " steam ", self.REASON)["name"] == "Steam"
+        assert source.actions()[0]["name"] == "Steam"
+
+    def test_twice(self):
+        source = SnapshotSource()
+        disable_startup(source, "Steam", self.REASON)
+        assert disable_startup(source, "Steam", self.REASON)["status"] == "already_disabled"
+        assert len(source.actions()) == 1
+
+    def test_not_found(self):
+        source = SnapshotSource()
+        result = disable_startup(source, "Notion", self.REASON)
+        assert result["status"] == "not_found"
+        assert set(result["available"]) == set(startup(_state_at(source, config.now())))
+        assert source.actions() == []
+
+    @pytest.mark.parametrize("name", ["SecurityHealth", "securityhealth"])
+    def test_protected(self, name):
+        source = SnapshotSource()
+        assert disable_startup(source, name, self.REASON)["status"] == "protected"
+        assert source.actions() == []
+
+    def test_protected_list_from_config(self, monkeypatch):
+        monkeypatch.setattr(config, "PROTECTED_STARTUP_ITEMS", ("OneDrive",))
+        assert disable_startup(SnapshotSource(), "OneDrive", self.REASON)["status"] == "protected"
+
+    def test_case_file_is_not_changed(self):
+        before = config.INVENTORY_PATH.read_bytes()
+        disable_startup(SnapshotSource(), "Steam", self.REASON)
+        assert config.INVENTORY_PATH.read_bytes() == before
