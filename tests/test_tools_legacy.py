@@ -1,5 +1,6 @@
 """Тести перенесених інструментів: схеми параметрів і розрахунки (тести з ДЗ №1 і №2)."""
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
@@ -18,6 +19,7 @@ from tools_legacy import (
     _snapshot_at,
     _state_at,
     _summarize,
+    data_summary,
     disable_startup,
     inventory,
     inventory_changes,
@@ -451,3 +453,37 @@ class TestDisableStartup:
         before = config.INVENTORY_PATH.read_bytes()
         disable_startup(SnapshotSource(), "Steam", self.REASON)
         assert config.INVENTORY_PATH.read_bytes() == before
+
+
+class TestDataSummary:
+    def summary(self, folder, metric_times, snapshot_times):
+        """Зведення для кейсу, де є лише час записів."""
+        metrics, snapshots = folder / "metrics.json", folder / "inventory.json"
+        metrics.write_text(json.dumps({"samples": [{"timestamp": t} for t in metric_times]}), encoding="utf-8")
+        snapshots.write_text(json.dumps({"snapshots": [{"collected_at": t} for t in snapshot_times]}), encoding="utf-8")
+        return data_summary(SnapshotSource(metrics_path=metrics, inventory_path=snapshots))
+
+    def test_case_data(self):
+        assert data_summary(SnapshotSource()) == (
+            "Наявні дані:\n"
+            "- метрики cpu, ram, disk: замірів 39, дні: 2026-10-23, 2026-11-20, 2026-11-21;"
+            " останній замір: 2026-11-21 15:00\n"
+            "- знімки системи (hardware, os, drivers, software, startup, services): знімків 32,"
+            " з 2026-10-22 до 2026-11-22; останній знімок: 2026-11-22 03:00"
+        )
+
+    def test_unordered_records(self, tmp_path):
+        times = ["2026-11-20T10:00:00+01:00", "2026-11-18T10:00:00+01:00"]
+        text = self.summary(tmp_path, times, times)
+        assert "замірів 2, дні: 2026-11-18, 2026-11-20; останній замір: 2026-11-20 10:00" in text
+        assert "знімків 2, з 2026-11-18 до 2026-11-20; останній знімок: 2026-11-20 10:00" in text
+
+    def test_future_is_ignored(self, tmp_path):
+        text = self.summary(tmp_path, ["2026-11-23T10:00:00+01:00"], ["2026-11-23T10:00:00+01:00"])
+        assert "замірів немає" in text
+        assert "знімків немає" in text
+
+    def test_local_day(self, tmp_path):
+        # 23:30 UTC — це вже наступний день за місцевим часом
+        text = self.summary(tmp_path, ["2026-11-20T23:30:00+00:00"], [])
+        assert "дні: 2026-11-21; останній замір: 2026-11-21 00:30" in text

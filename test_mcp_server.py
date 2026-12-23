@@ -178,3 +178,25 @@ class TestDisableStartupItem:
         monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource(inventory_path=tmp_path / "inventory.json"))
         result = await call("disable_startup_item", {"name": "Steam", "reason": self.STEAM_REASON})
         assert set(result) == {"error"}
+
+
+async def read(uri: str) -> str:
+    """Прочитати довідник за адресою."""
+    return "".join(part.content for part in await mcp.read_resource(uri))
+
+
+class TestDataSummaryResource:
+    URI = "laptop://data-summary"
+
+    async def test_registered(self):
+        resources = {str(resource.uri): resource for resource in await mcp.list_resources()}
+        assert self.URI in resources
+        assert "заміри й знімки" in resources[self.URI].description
+
+    async def test_text(self):
+        assert await read(self.URI) == tools_legacy.data_summary(SnapshotSource())
+
+    async def test_no_data_is_explained(self, monkeypatch, tmp_path):
+        # довідник читають до запуску агента: помилка тут не має зупинити весь прогін
+        monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource(metrics_path=tmp_path / "metrics.json"))
+        assert await read(self.URI) == "Зведення недоступне: Файлу metrics.json немає"

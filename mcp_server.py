@@ -141,5 +141,17 @@ def disable_startup_item(
     return _run_tool(DisableStartupInput, tools_legacy.disable_startup, name=name, reason=reason)
 
 
+# ============================== Resources: довідники лише для читання ==============================
+
+
+@mcp.resource("laptop://data-summary")
+def data_summary() -> str:
+    """Які дані про ноутбук є: за які дні є заміри й знімки, коли зроблено останній."""
+    try:
+        return tools_legacy.data_summary(SOURCE)
+    except DataSourceError as e:
+        return f"Зведення недоступне: {e}"
+
+
 if __name__ == "__main__":
     mcp.run(transport="stdio")
