@@ -200,3 +200,23 @@ class TestDataSummaryResource:
         # довідник читають до запуску агента: помилка тут не має зупинити весь прогін
         monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource(metrics_path=tmp_path / "metrics.json"))
         assert await read(self.URI) == "Зведення недоступне: Файлу metrics.json немає"
+
+
+class TestProtectedStartupResource:
+    URI = "laptop://protected-startup"
+
+    async def test_registered(self):
+        resources = {str(resource.uri): resource for resource in await mcp.list_resources()}
+        assert self.URI in resources
+        assert "захищені" in resources[self.URI].description
+
+    async def test_one_item(self):
+        assert await read(self.URI) == "Захищені елементи автозапуску, їх не можна вимкнути: SecurityHealth"
+
+    async def test_list_from_config(self, monkeypatch):
+        monkeypatch.setattr(config, "PROTECTED_STARTUP_ITEMS", ("SecurityHealth", "OneDrive"))
+        assert (await read(self.URI)).endswith(": SecurityHealth, OneDrive")
+
+    async def test_empty_list(self, monkeypatch):
+        monkeypatch.setattr(config, "PROTECTED_STARTUP_ITEMS", ())
+        assert await read(self.URI) == "Захищених елементів автозапуску немає"

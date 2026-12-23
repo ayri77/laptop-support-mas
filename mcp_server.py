@@ -1,4 +1,4 @@
-"""MCP-сервер ноутбука: інструменти, які агенти викликають через протокол MCP.
+"""MCP-сервер ноутбука: інструменти й довідники, які агенти отримують через протокол MCP.
 
 Запуск: python mcp_server.py (stdio). Самі розрахунки — в tools_legacy.py, дані — в laptop_source.py.
 """
@@ -10,6 +10,7 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.fields import FieldInfo
 
+import config
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
 from tools_legacy import CompareInput, DisableStartupInput, InventoryInput, MetricsInput
@@ -151,6 +152,15 @@ def data_summary() -> str:
         return tools_legacy.data_summary(SOURCE)
     except DataSourceError as e:
         return f"Зведення недоступне: {e}"
+
+
+@mcp.resource("laptop://protected-startup")
+def protected_startup() -> str:
+    """Які елементи автозапуску захищені: disable_startup_item не вимикає їх ніколи."""
+    items = config.PROTECTED_STARTUP_ITEMS
+    if not items:
+        return "Захищених елементів автозапуску немає"
+    return f"Захищені елементи автозапуску, їх не можна вимкнути: {', '.join(items)}"
 
 
 if __name__ == "__main__":

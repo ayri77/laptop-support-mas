@@ -45,7 +45,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | # | Крок | Бали | Статус |
 |---|---|---|---|
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
-| 1 | MCP-сервер (Завд. 3) | 35 | 🔄 1.1 ✅, 1.2 ✅, 1.3: 1 з 2 довідників |
+| 1 | MCP-сервер (Завд. 3) | 35 | 🔄 1.1 ✅, 1.2 ✅, 1.3 ✅, далі 1.4 |
 | 2 | MAS у LangGraph (Завд. 1) | 30 | ⏳ |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ⏳ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
@@ -176,3 +176,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 23.12 | 1.2 disable_startup_item, б) дії поверх знімка | 20 |
 | 23.12 | 1.2 disable_startup_item, в) інструмент | 10 |
 | 23.12 | 1.3 data-summary | 10 |
+| 23.12 | 1.3 protected-startup | 5 |
