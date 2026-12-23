@@ -10,7 +10,7 @@ from typing import Annotated, Any, get_args
 from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, field_validator
 
 import config
-from config import ALL_METRICS, METRIC_FIELDS, timezone
+from config import ALL_INVENTORY, ALL_METRICS, INVENTORY_SECTIONS, METRIC_FIELDS, timezone
 from laptop_source import SnapshotSource
 
 # ============================== Спільні перевірки параметрів ==============================
@@ -114,4 +114,92 @@ def resource_metrics(source: SnapshotSource, start: datetime, end: datetime, met
     if points:
         for metric in metrics or METRIC_FIELDS:
             result[metric] = {field: _summarize([p[metric][field] for p in points]) for field in METRIC_FIELDS[metric]}
+    return result
+
+
+# ============================== Інвентаризація ==============================
+
+
+class InventoryInput(BaseModel):
+    """Параметри для запиту інвентаризації"""
+
+    # default_factory, а не default: «зараз» обчислюється під час виклику, а не імпорту;
+    # validate_default: типове значення теж проходить перевірки
+    at: LocalDatetime = Field(
+        default_factory=config.now,
+        validate_default=True,
+        description="Момент часу на який отримати інвентаризацію (наприклад 2026-11-21 14:00:00). Час місцевий, не вказуй часовий зсув. Якщо не передано - поточний момент.",
+    )
+    sections: list[ALL_INVENTORY] = Field(
+        default=[],
+        description="Перелік секцій, які потрібно отримати (hardware, os, drivers, software, startup, services). Пустий перелік - всі секції",
+    )
+    query: str | None = Field(
+        default=None,
+        description="Текст для пошуку. Шукається без урахування регістру в назвах, типах, моделях, виробниках, постачальниках, видавцях, командах запуску, редакціях ОС. Повертається запис цілком. Приклад 'nvidia'. Не передавай, якщо потрібні всі дані.",
+    )
+
+    @field_validator("sections", mode="before")
+    @classmethod
+    def normalize_sections(cls, v: Any) -> list[str]:
+        """Нормалізація секцій: перевести в нижній регістр та перевірити на валідність"""
+        return _normalize_choices(v, get_args(ALL_INVENTORY), "секції")
+
+    @field_validator("query", mode="after")
+    @classmethod
+    def normalize_query(cls, v: str | None) -> str | None:
+        """Прибрати пробіли по краях; порожній рядок — те саме, що None"""
+        return (v or "").strip() or None
+
+
+def _snapshot_at(snapshots: list[dict], moment: datetime) -> dict | None:
+    """Найближчий знімок не пізніше за moment, або None"""
+    valid = [s for s in snapshots if datetime.fromisoformat(s["collected_at"]) <= moment]
+    return max(valid, key=lambda s: datetime.fromisoformat(s["collected_at"]), default=None)
+
+
+def _matches(record: dict, fields: list[str], query: str) -> bool:
+    """Чи містить хоч одне текстове поле запису query (без урахування регістру)."""
+    values = [record.get(field) for field in fields]
+    return any(isinstance(value, str) and query.casefold() in value.casefold() for value in values)
+
+
+def _moment_info(at: datetime, snapshot: dict | None) -> dict:
+    """Дата, вік і застарілість знімка на момент at; без знімка — None."""
+    if snapshot is None:
+        return {"at": at.isoformat(), "snapshot_at": None, "age_hours": None, "stale": None}
+
+    age = at - datetime.fromisoformat(snapshot["collected_at"])
+    age_hours = round(age.total_seconds() / 3600, 1)
+    return {
+        "at": at.isoformat(),
+        "snapshot_at": snapshot["collected_at"],
+        "age_hours": age_hours,
+        "stale": age_hours > config.MAX_SNAPSHOT_AGE_HOURS,
+    }
+
+
+def inventory(source: SnapshotSource, at: datetime, sections: list[str], query: str | None) -> dict:
+    """Записи по секціях із найсвіжішого знімка, зробленого не пізніше за at."""
+    snapshot = _snapshot_at(source.snapshots(), at)
+    messages = []
+    result = {**_moment_info(at, snapshot), "sections": {}, "query": query, "messages": messages}
+
+    if snapshot is None:
+        messages.append("На цей момент знімків інвентаризації немає")
+        return result
+
+    if result["stale"]:
+        messages.append("Дані інвентаризації застарілі")
+        if not config.RETURN_STALE_INVENTORY:
+            messages.append("Дані за цей момент є, але не показані через давність: так задано налаштуваннями")
+            return result
+
+    for section in sections or INVENTORY_SECTIONS:
+        fields = INVENTORY_SECTIONS[section]["search"]
+        records = snapshot["sections"][section]
+        result["sections"][section] = [r for r in records if query is None or _matches(r, fields, query)]
+
+    if query and not any(result["sections"].values()):
+        messages.append("За запитом нічого не знайдено")
     return result

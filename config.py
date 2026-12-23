@@ -22,6 +22,24 @@ METRIC_FIELDS = {
 }
 ALL_METRICS = Literal[tuple(METRIC_FIELDS)]
 
+# key — поле, за яким упізнаємо запис; search — поля, у яких шукає query
+INVENTORY_SECTIONS = {
+    "hardware": {"key": "name", "search": ["name", "type", "manufacturer", "model"]},
+    "os": {"key": "name", "search": ["name", "edition"]},
+    "drivers": {"key": "device", "search": ["device", "provider"]},
+    "software": {"key": "name", "search": ["name", "publisher"]},
+    "startup": {"key": "name", "search": ["name", "command"]},
+    "services": {"key": "name", "search": ["name", "display_name"]},
+}
+ALL_INVENTORY = Literal[tuple(INVENTORY_SECTIONS)]
+
+
+# ============================== Межі інструментів ==============================
+
+# Старіший знімок позначаємо як застарілий; False — ще й не показуємо його дані.
+MAX_SNAPSHOT_AGE_HOURS = 24 * 3
+RETURN_STALE_INVENTORY = True
+
 
 # ============================== Час ==============================
 

@@ -7,7 +7,16 @@ from pydantic import ValidationError
 
 import config
 from laptop_source import SnapshotSource
-from tools_legacy import MetricsInput, _last_metrics_at, _summarize, resource_metrics
+from tools_legacy import (
+    InventoryInput,
+    MetricsInput,
+    _last_metrics_at,
+    _matches,
+    _snapshot_at,
+    _summarize,
+    inventory,
+    resource_metrics,
+)
 
 START = datetime(2026, 11, 21, 14, 0)
 END = datetime(2026, 11, 21, 15, 0)
@@ -92,3 +101,109 @@ class TestResourceMetrics:
             "messages": ["За цей період даних немає"],
             "last_sample_at": "2026-11-21T15:00:00+01:00",
         }
+
+
+class TestInventoryInput:
+    def test_sections_normalized(self):
+        assert InventoryInput(sections=["  hardware ", "DRIVERS", "os", "OS"]).sections == ["hardware", "drivers", "os"]
+
+    def test_unknown_section(self):
+        with pytest.raises(ValidationError, match=r"Невідомі секції: driver\. Допустимі секції: hardware, os"):
+            InventoryInput(sections=["hardware", "driver"])
+
+    def test_at_is_now_by_default(self, monkeypatch):
+        monkeypatch.setattr(config, "FIXED_NOW", datetime(2026, 11, 23, 8, tzinfo=config.timezone))
+        assert InventoryInput().at == datetime(2026, 11, 23, 8, tzinfo=config.timezone)
+
+    @pytest.mark.parametrize(
+        "query, expected", [("Laptop", "Laptop"), (" Laptop  ", "Laptop"), ("   ", None), (None, None)]
+    )
+    def test_query(self, query, expected):
+        assert InventoryInput(query=query).query == expected
+
+    def test_query_is_text(self):
+        with pytest.raises(ValidationError):
+            InventoryInput(query=123)
+
+
+class TestSnapshotAt:
+    @pytest.mark.parametrize(
+        "moment, expected",
+        [
+            (datetime(2026, 10, 22, 4), "2026-10-22T03:00:00+02:00"),
+            (datetime(2026, 10, 22, 3), "2026-10-22T03:00:00+02:00"),
+        ],
+    )
+    def test_nearest(self, moment, expected):
+        snapshot = _snapshot_at(SnapshotSource().snapshots(), moment.replace(tzinfo=config.timezone))
+        assert snapshot["collected_at"] == expected
+
+    def test_too_early(self):
+        moment = datetime(2026, 10, 20, 3, tzinfo=config.timezone)
+        assert _snapshot_at(SnapshotSource().snapshots(), moment) is None
+
+
+class TestMatches:
+    @pytest.mark.parametrize(
+        "fields, query, expected",
+        [
+            (["name", "type"], "laptop", True),
+            (["manufacturer"], "demo", True),
+            (["name", "type"], "notebook", False),
+            (["serial"], "x", False),
+            (["ram_total_bytes"], "343", False),
+        ],
+    )
+    def test_match(self, fields, query, expected):
+        record = {"name": "Demo Laptop 16", "type": "laptop", "manufacturer": "Demo", "ram_total_bytes": 34359738368}
+        assert _matches(record, fields, query) is expected
+
+
+class TestInventory:
+    def run(self, at, **arguments):
+        return inventory(SnapshotSource(), **InventoryInput(at=at, **arguments).model_dump())
+
+    def test_whole_snapshot(self):
+        at = datetime(2026, 11, 21, 14)
+        snapshot = _snapshot_at(SnapshotSource().snapshots(), at.replace(tzinfo=config.timezone))
+        assert self.run(at) == {
+            "at": "2026-11-21T14:00:00+01:00",
+            "snapshot_at": "2026-11-21T03:00:00+01:00",
+            "age_hours": 11.0,
+            "stale": False,
+            "sections": snapshot["sections"],
+            "query": None,
+            "messages": [],
+        }
+
+    def test_query(self):
+        result = self.run(datetime(2026, 10, 22, 14), sections=["software", "drivers"], query="python")
+        assert result["sections"] == {
+            "software": [{"name": "Python", "version": "3.12.7", "publisher": "Python Software Foundation"}],
+            "drivers": [],
+        }
+        assert result["messages"] == []
+
+    def test_no_snapshot(self):
+        result = self.run(datetime(2026, 9, 22, 14))
+        assert result["snapshot_at"] is None
+        assert result["sections"] == {}
+        assert result["messages"] == ["На цей момент знімків інвентаризації немає"]
+
+    def test_stale_and_not_found(self, monkeypatch):
+        monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", 1)
+        result = self.run(datetime(2026, 10, 22, 8), query="zzz")
+        assert result["stale"] is True
+        assert result["sections"] == {section: [] for section in config.INVENTORY_SECTIONS}
+        assert result["messages"] == ["Дані інвентаризації застарілі", "За запитом нічого не знайдено"]
+
+    def test_stale_is_hidden_by_settings(self, monkeypatch):
+        monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", 1)
+        monkeypatch.setattr(config, "RETURN_STALE_INVENTORY", False)
+        result = self.run(datetime(2026, 10, 22, 8))
+        assert result["sections"] == {}
+        assert len(result["messages"]) == 2
+
+    def test_age_at_threshold_is_fresh(self, monkeypatch):
+        monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", 1)
+        assert self.run(datetime(2026, 10, 22, 4))["stale"] is False

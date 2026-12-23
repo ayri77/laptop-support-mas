@@ -4,11 +4,12 @@ import json
 
 import pytest
 
+import config
 import mcp_server
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
 from mcp_server import _run_tool, mcp
-from tools_legacy import MetricsInput
+from tools_legacy import InventoryInput, MetricsInput
 
 HOUR = {"start": "2026-11-21 14:00:00", "end": "2026-11-21 15:00:00"}
 
@@ -78,3 +79,43 @@ class TestGetResourceMetrics:
         result = await call("get_resource_metrics", HOUR)
         assert set(result) == {"error"}
         assert "metrics.json" in result["error"]
+
+
+class TestGetInventory:
+    async def test_registered(self):
+        tools = {tool.name: tool for tool in await mcp.list_tools()}
+        schema = tools["get_inventory"].inputSchema
+        assert set(schema["properties"]) == {"at", "sections", "query"}
+        assert schema.get("required", []) == []
+        assert all("description" in field for field in schema["properties"].values())
+
+    async def test_same_answer_as_function(self):
+        arguments = {"at": "2026-11-21 14:00:00", "sections": ["drivers", "startup"], "query": "nvidia"}
+        expected = tools_legacy.inventory(SnapshotSource(), **InventoryInput(**arguments).model_dump())
+        assert await call("get_inventory", arguments) == expected
+
+    async def test_everything_by_default(self):
+        result = await call("get_inventory", {})
+        assert set(result["sections"]) == set(config.INVENTORY_SECTIONS)
+        assert result["query"] is None
+
+    @pytest.mark.parametrize("arguments", [{}, {"at": None}])
+    async def test_now_by_default(self, arguments):
+        result = await call("get_inventory", {**arguments, "sections": ["os"]})
+        assert result.get("at") == config.now().isoformat()
+
+    async def test_unknown_section(self):
+        result = await call("get_inventory", {"sections": ["gpu"]})
+        assert set(result) == {"error"}
+        assert "Невідомі секції: gpu" in result["error"]
+
+    async def test_bad_date(self):
+        result = await call("get_inventory", {"at": "вчора"})
+        assert set(result) == {"error"}
+        assert result["error"].startswith("at: ")
+
+    async def test_missing_file(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(mcp_server, "SOURCE", SnapshotSource(inventory_path=tmp_path / "inventory.json"))
+        result = await call("get_inventory", {})
+        assert set(result) == {"error"}
+        assert "inventory.json" in result["error"]

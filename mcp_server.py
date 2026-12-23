@@ -12,7 +12,7 @@ from pydantic.fields import FieldInfo
 
 import tools_legacy
 from laptop_source import DataSourceError, SnapshotSource
-from tools_legacy import MetricsInput
+from tools_legacy import InventoryInput, MetricsInput
 
 mcp = FastMCP(
     name="laptop_support",
@@ -77,6 +77,28 @@ def get_resource_metrics(
     параметри й спробуй ще раз.
     """
     return _run_tool(MetricsInput, tools_legacy.resource_metrics, start=start, end=end, metrics=metrics)
+
+
+@mcp.tool()
+def get_inventory(
+    at: Annotated[str | None, _about(InventoryInput, "at")] = None,
+    sections: Annotated[list[str], _about(InventoryInput, "sections")] = [],  # noqa: B006 — список лише читаємо
+    query: Annotated[str | None, _about(InventoryInput, "query")] = None,
+) -> dict:
+    """Опис системи ноутбука на заданий момент: залізо, ОС, драйвери, програми, автозапуск і служби.
+
+    Використовуй, коли користувач питає, що встановлено, що запускається разом із системою, яка
+    версія драйвера чи ОС, або яким був стан системи на певну дату. Повертає записи по секціях із
+    найсвіжішого знімка, зробленого не пізніше за вказаний момент, дату цього знімка, його вік у
+    годинах і позначку, чи він застарілий. Якщо даних немає або нічого не знайдено, причину пояснює
+    поле messages. Якщо запит хибний, відповідь містить лише поле error: виправ параметри й спробуй
+    ще раз.
+    """
+    arguments = {"sections": sections, "query": query}
+    # at передаємо, лише коли його задано: поточний момент замість нього підставляє схема
+    if at is not None:
+        arguments["at"] = at
+    return _run_tool(InventoryInput, tools_legacy.inventory, **arguments)
 
 
 if __name__ == "__main__":
