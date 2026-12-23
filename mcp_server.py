@@ -1,10 +1,10 @@
-"""MCP-сервер ноутбука: інструменти й довідники, які агенти отримують через протокол MCP.
+"""MCP-сервер ноутбука: інструменти, довідники й шаблон звіту, які агенти отримують через протокол MCP.
 
 Запуск: python mcp_server.py (stdio). Самі розрахунки — в tools_legacy.py, дані — в laptop_source.py.
 """
 
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Literal
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
@@ -161,6 +161,49 @@ def protected_startup() -> str:
     if not items:
         return "Захищених елементів автозапуску немає"
     return f"Захищені елементи автозапуску, їх не можна вимкнути: {', '.join(items)}"
+
+
+# ============================== Prompts: шаблони завдань для моделі ==============================
+
+# Стиль звіту → правило, яке потрапляє в шаблон замість {style_rule}.
+REPORT_STYLES = {
+    "simple": "пиши простими словами для людини без технічних знань: без жаргону, з цифр лише найважливіші",
+    "technical": "пиши для фахівця: наводь цифри, версії, назви елементів і дати знімків",
+}
+
+REPORT_TEMPLATE = """\
+Ти формуєш фінальну відповідь користувачеві за результатами роботи агентів підтримки ноутбука.
+
+Питання користувача:
+{question}
+
+Що знайшли і зробили агенти:
+{findings}
+
+Як відповідати:
+- відповідай на питання, а не переказуй роботу агентів по черзі
+- спирайся лише на результати вище, нічого не додавай від себе
+- якщо якихось даних бракує, скажи, чого саме
+- про дію кажи «зроблено», лише якщо результати це підтверджують
+- {style_rule}
+
+Відповідь пиши українською, коротко.
+"""
+
+
+@mcp.prompt()
+def laptop_report(
+    question: Annotated[str, Field(description="Питання користувача, дослівно.")],
+    findings: Annotated[str, Field(description="Що знайшли і зробили агенти: текст їхніх результатів.")],
+    style: Annotated[
+        Literal[tuple(REPORT_STYLES)],
+        Field(description="Стиль відповіді: simple — простими словами, technical — з цифрами й версіями."),
+    ] = "simple",
+) -> str:
+    """Завдання для моделі: звести результати агентів в одну відповідь користувачеві."""
+    # порожнє місце в завданні модель заповнила б вигадкою, тому пишемо прямо, що результатів немає
+    findings = findings.strip() or "Агенти не повернули результатів"
+    return REPORT_TEMPLATE.format(question=question, findings=findings, style_rule=REPORT_STYLES[style])
 
 
 if __name__ == "__main__":

@@ -220,3 +220,52 @@ class TestProtectedStartupResource:
     async def test_empty_list(self, monkeypatch):
         monkeypatch.setattr(config, "PROTECTED_STARTUP_ITEMS", ())
         assert await read(self.URI) == "Захищених елементів автозапуску немає"
+
+
+async def render(**arguments: str) -> str:
+    """Текст шаблону laptop_report із підставленими параметрами."""
+    result = await mcp.get_prompt("laptop_report", arguments)
+    return result.messages[0].content.text
+
+
+class TestLaptopReportPrompt:
+    TEXTS = ("Чому гальмує ноутбук?", "RAM зайнята на 91 %.")
+
+    async def test_registered(self):
+        prompts = {prompt.name: prompt for prompt in await mcp.list_prompts()}
+        assert "laptop_report" in prompts
+        arguments = {argument.name: argument.required for argument in prompts["laptop_report"].arguments}
+        assert arguments == {"question": True, "findings": True, "style": False}
+
+    async def test_question_and_findings_are_inside(self):
+        question, findings = self.TEXTS
+        text = await render(question=question, findings=findings)
+        assert f"Питання користувача:\n{question}\n" in text
+        assert f"Що знайшли і зробили агенти:\n{findings}\n" in text
+
+    @pytest.mark.parametrize("style", ["simple", "technical"])
+    async def test_style(self, style):
+        question, findings = self.TEXTS
+        text = await render(question=question, findings=findings, style=style)
+        assert [name for name, rule in mcp_server.REPORT_STYLES.items() if rule in text] == [style]
+
+    async def test_simple_by_default(self):
+        question, findings = self.TEXTS
+        text = await render(question=question, findings=findings)
+        assert text == await render(question=question, findings=findings, style="simple")
+
+    async def test_json_in_findings(self):
+        # агенти повертають і JSON: фігурні дужки в ньому не є місцями для підстановки
+        findings = '{"status": "disabled", "question": {"name": "Steam"}}'
+        assert findings in await render(question=self.TEXTS[0], findings=findings)
+
+    @pytest.mark.parametrize("findings", ["", "  \n"])
+    async def test_no_findings(self, findings):
+        # порожнє місце в завданні модель заповнила б вигадкою
+        text = await render(question=self.TEXTS[0], findings=findings)
+        assert "Що знайшли і зробили агенти:\nАгенти не повернули результатів\n" in text
+
+    async def test_unknown_style(self):
+        question, findings = self.TEXTS
+        with pytest.raises(ValueError, match="'simple' or 'technical'"):
+            await render(question=question, findings=findings, style="poetic")
