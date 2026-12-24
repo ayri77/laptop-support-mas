@@ -8,13 +8,17 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
+from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
+from prompts import DIAGNOSTICIAN_PROMPT
+from react_agent import build_react_agent
 from safety import STOP_REASONS
 
 
@@ -97,6 +101,18 @@ def route(state: MASState) -> str:
 # Вузол графа: отримує стан, повертає лише змінені поля.
 Node = Callable[[MASState], Awaitable[dict]]
 
+# Кожен агент отримує лише свої інструменти: чого немає в списку, того він викликати не може.
+DIAGNOSTICIAN_TOOLS = ("get_inventory", "get_resource_metrics", "compare_snapshots")
+
+
+def pick_tools(tools: list[BaseTool], names: tuple[str, ...]) -> list[BaseTool]:
+    """Вибрати інструменти за назвами. Якщо якогось немає — ValueError з його назвою."""
+    by_name = {tool.name: tool for tool in tools}
+    for name in names:
+        if name not in by_name:
+            raise ValueError(f"Не знайдено інструмент {name}")
+    return [by_name[name] for name in names]
+
 
 def agent_task(state: MASState) -> str:
     """Завдання для агента: останнє питання користувача і підсумки агентів, які вже працювали."""
@@ -130,6 +146,13 @@ def make_agent_node(name: str, agent: CompiledStateGraph) -> Node:
         return {"results": [*state["results"], f"{name}: {summary}"]}
 
     return node
+
+
+def make_diagnostician(llm: BaseChatModel, tools: list[BaseTool], data_summary: str) -> Node:
+    """Діагност: ReAct-цикл зі своїми інструментами, промптом і зведенням, за які дні є дані."""
+    prompt = DIAGNOSTICIAN_PROMPT.format(data_summary=data_summary, now=f"{config.now():%Y-%m-%d %H:%M}")
+    agent = build_react_agent(llm, pick_tools(tools, DIAGNOSTICIAN_TOOLS), prompt)
+    return make_agent_node("diagnostician", agent)
 
 
 # ============================== Граф ==============================

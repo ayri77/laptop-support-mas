@@ -9,13 +9,16 @@ from pydantic import ValidationError
 
 import config
 from mas_langgraph import (
+    DIAGNOSTICIAN_TOOLS,
     MASState,
     RouteDecision,
     agent_task,
     build_graph,
     make_agent_node,
+    make_diagnostician,
     make_supervisor,
     new_state,
+    pick_tools,
     route,
 )
 from react_agent import build_react_agent
@@ -292,3 +295,45 @@ class TestMakeAgentNode:
         graph = build_graph(decide, {"diagnostician": make_agent_node("diagnostician", react)}, stub_finish)
         final = await graph.ainvoke(new_state("Чому гальмує?"))
         assert [message.text for message in final["messages"]] == ["Чому гальмує?", "diagnostician: Мало пам'яті"]
+
+
+def named_tools(*names: str) -> list:
+    """Інструменти-підробки з потрібними назвами."""
+    return [double.model_copy(update={"name": name}) for name in names]
+
+
+class TestPickTools:
+    def test_only_asked_tools(self):
+        tools = named_tools("a", "b", "c")
+        assert [tool.name for tool in pick_tools(tools, ("a", "c"))] == ["a", "c"]
+
+    def test_missing_tool_is_named(self):
+        # друкарська помилка в назві має зупинити запуск, а не тихо лишити агента без інструмента
+        with pytest.raises(ValueError, match="get_metrics"):
+            pick_tools(named_tools("a"), ("a", "get_metrics"))
+
+
+class TestMakeDiagnostician:
+    async def run(self, *answers):
+        """Діагностові дають усі інструменти сервера; повертає модель і оновлення стану."""
+        model = ScriptedModel(*answers)
+        tools = named_tools("disable_startup_item", "search_knowledge", *DIAGNOSTICIAN_TOOLS)
+        node = make_diagnostician(model, tools, "Дані є за 9 і 16 листопада")
+        return model, await node(new_state("Чому гальмує?"))
+
+    async def test_result_is_signed(self):
+        _, update = await self.run(AIMessage("Мало пам'яті"))
+        assert update == {"results": ["diagnostician: Мало пам'яті"]}
+
+    async def test_only_own_tools(self):
+        # дія disable_startup_item діагностові недоступна
+        model, _ = await self.run(AIMessage("Готово"))
+        assert sorted(model.bound) == sorted(DIAGNOSTICIAN_TOOLS)
+
+    async def test_prompt_is_filled(self):
+        model, _ = await self.run(AIMessage("Готово"))
+        prompt = model.seen[0][0].text
+        assert "Ти — діагност" in prompt
+        assert "Дані є за 9 і 16 листопада" in prompt
+        assert f"{config.now():%Y-%m-%d %H:%M}" in prompt
+        assert "{" not in prompt
