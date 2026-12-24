@@ -81,3 +81,14 @@ MAX_AGENT_CALLS = 5
 # Межі одного агента за один виклик; перевіряє guard із safety.py після кожної відповіді моделі.
 AGENT_MAX_STEPS = 8  # звернень до моделі; 8 × 3 вузли = 24 переходи, нижче recursion_limit LangGraph (25)
 AGENT_TIMEOUT_S = 90
+
+
+# ============================== База знань ==============================
+
+KNOWLEDGE_DIR = PROJECT_DIR / "data" / "knowledge"
+CHROMA_PATH = PROJECT_DIR / "chroma_db"
+KNOWLEDGE_COLLECTION = "knowledge"
+EMBEDDING_MODEL = "text-embedding-3-small"  # після зміни моделі або документів теку chroma_db/ треба видалити
+CHUNK_MAX_WORDS = 80  # ліміт чанка у словах, без заголовка; вибір — за живим порівнянням у ДЗ №2
+CHUNK_OVERLAP_WORDS = 0  # скільки слів попереднього чанка повторювати на початку наступного
+KNOWLEDGE_TOP_K = 3  # скільки чанків повертає пошук

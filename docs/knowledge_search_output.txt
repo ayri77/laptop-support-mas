@@ -1,0 +1,44 @@
+Модель: text-embedding-3-small, чанків у базі: 37
+
+3  ноутбук довго вмикається після перезавантаження
+     0.519  08-data-collection
+     0.531  01-startup-basics
+     0.543  08-data-collection
+1  чи можна прибрати Steam з автостарту
+     0.583  02-startup-safe-to-disable
+     0.587  02-startup-safe-to-disable
+     0.640  02-startup-safe-to-disable
+-  вентилятор шумить, і все гальмує
+     0.635  09-before-disabling-startup
+     0.668  09-before-disabling-startup
+     0.676  09-before-disabling-startup
+1  на системному диску лишилося 5 гігабайт
+     0.563  05-disk-space
+     0.581  05-disk-space
+     0.583  05-disk-space
+1  після оновлення відеокарта почала глючити
+     0.561  06-drivers
+     0.649  09-before-disabling-startup
+     0.652  09-before-disabling-startup
+1  Chrome з'їдає всю пам'ять
+     0.568  03-high-ram
+     0.622  05-disk-space
+     0.628  03-high-ram
+1  чому в графіку пропуски за кілька днів
+     0.599  08-data-collection
+     0.630  05-disk-space
+     0.641  08-data-collection
+1  как откатить драйвер видеокарты
+     0.477  06-drivers
+     0.484  06-drivers
+     0.525  06-drivers
+1  що означає список added у порівнянні
+     0.540  10-reading-snapshot-comparison
+     0.598  10-reading-snapshot-comparison
+     0.706  01-startup-basics
+1  чи безпечно вимкнути службу Windows Update
+     0.371  07-services
+     0.439  07-services
+     0.501  07-services
+
+топ-1: 8 з 10, топ-3: 9 з 10

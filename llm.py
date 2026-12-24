@@ -16,12 +16,16 @@ class ConfigError(Exception):
     """Проєкт налаштовано неправильно; текст каже, що саме виправити."""
 
 
-def make_llm() -> ChatOpenAI:
-    """Модель OpenAI з налаштуваннями проєкту; без ключа — ConfigError ще до першого запиту."""
+def load_api_key() -> None:
+    """Прочитати .env; без ключа — ConfigError ще до першого запиту."""
     load_dotenv(config.ENV_PATH)
     if not os.getenv("OPENAI_API_KEY"):
         raise ConfigError("Немає ключа OPENAI_API_KEY: впиши його у файл .env")
 
+
+def make_llm() -> ChatOpenAI:
+    """Модель OpenAI з налаштуваннями проєкту."""
+    load_api_key()
     return ChatOpenAI(
         model=os.getenv("OPENAI_MODEL") or config.LLM_MODEL,
         use_responses_api=True,
