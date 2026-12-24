@@ -1,13 +1,25 @@
 """Специфікація каркаса MAS (крок 2.1). Без моделі й мережі."""
 
 import pytest
+from fakes import ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 import config
-from mas_langgraph import MASState, RouteDecision, build_graph, make_supervisor, new_state, route
+from mas_langgraph import (
+    MASState,
+    RouteDecision,
+    agent_task,
+    build_graph,
+    make_agent_node,
+    make_supervisor,
+    new_state,
+    route,
+)
+from react_agent import build_react_agent
+from safety import STOP_REASONS
 
 
 class TestRouteDecision:
@@ -221,3 +233,62 @@ class TestBuildGraph:
             *((name, "supervisor") for name in AGENTS),
             ("finish", END),
         }
+
+
+class TestAgentTask:
+    def test_first_agent_gets_question(self):
+        assert agent_task(new_state("Чому гальмує?")) == "Чому гальмує?"
+
+    def test_next_agent_gets_results_too(self):
+        task = agent_task({**new_state("Чому гальмує?"), "results": ["diagnostician: мало пам'яті"]})
+        assert task.startswith("Чому гальмує?")
+        assert "- diagnostician: мало пам'яті" in task
+
+
+class TestMakeAgentNode:
+    async def run(self, *answers, results=()):
+        """Справжній ReAct-цикл із підробною моделлю; повертає модель і те, що віддав вузол."""
+        model = ScriptedModel(*answers)
+        node = make_agent_node("diagnostician", build_react_agent(model, [double], "Ти діагност"))
+        return model, await node({**new_state("Чому гальмує?"), "results": list(results)})
+
+    async def test_answer_becomes_result(self):
+        _, update = await self.run(AIMessage("Мало пам'яті"))
+        assert update == {"results": ["diagnostician: Мало пам'яті"]}
+
+    async def test_only_final_answer_is_shared(self):
+        # виклики інструментів у спільний стан не потрапляють
+        _, update = await self.run(calls(1), calls(2), AIMessage("Мало пам'яті"))
+        assert update == {"results": ["diagnostician: Мало пам'яті"]}
+
+    async def test_previous_results_kept(self):
+        _, update = await self.run(AIMessage("Готово"), results=["researcher: порада"])
+        assert update["results"] == ["researcher: порада", "diagnostician: Готово"]
+
+    async def test_agent_gets_task_with_results(self):
+        model, _ = await self.run(AIMessage("Готово"), results=["researcher: порада"])
+        task = model.seen[0][-1]
+        assert isinstance(task, HumanMessage)
+        assert task.text == agent_task({**new_state("Чому гальмує?"), "results": ["researcher: порада"]})
+
+    async def test_stopped_agent_reports_reason(self):
+        # guard зупинив цикл: останнє повідомлення — виклик інструмента, а не відповідь
+        _, update = await self.run(calls(1), calls(1))
+        assert update == {"results": [f"diagnostician: {STOP_REASONS['loop']}"]}
+
+    async def test_time_is_counted_from_node_start(self, monkeypatch):
+        # started_at — початок роботи цього агента: свіжий агент не має зупинятися через тайм-аут
+        monkeypatch.setattr(config, "AGENT_TIMEOUT_S", 5)
+        _, update = await self.run(calls(1), AIMessage("Готово"))
+        assert update == {"results": ["diagnostician: Готово"]}
+
+    async def test_works_inside_graph(self):
+        react = build_react_agent(ScriptedModel(calls(1), AIMessage("Мало пам'яті")), [double], "Ти діагност")
+        actions = iter(["diagnostician", "finish"])
+
+        async def decide(state: MASState) -> RouteDecision:
+            return RouteDecision(action=next(actions), reasoning="тому що")
+
+        graph = build_graph(decide, {"diagnostician": make_agent_node("diagnostician", react)}, stub_finish)
+        final = await graph.ainvoke(new_state("Чому гальмує?"))
+        assert [message.text for message in final["messages"]] == ["Чому гальмує?", "diagnostician: Мало пам'яті"]

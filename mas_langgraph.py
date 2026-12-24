@@ -4,15 +4,18 @@
 """
 
 import operator
+import time
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
+from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
+from safety import STOP_REASONS
 
 
 class MASState(TypedDict):
@@ -89,10 +92,47 @@ def route(state: MASState) -> str:
     return state["current_agent"]
 
 
-# ============================== Граф ==============================
+# ============================== Агенти ==============================
 
 # Вузол графа: отримує стан, повертає лише змінені поля.
 Node = Callable[[MASState], Awaitable[dict]]
+
+
+def agent_task(state: MASState) -> str:
+    """Завдання для агента: останнє питання користувача і підсумки агентів, які вже працювали."""
+    question = state["messages"][-1].text
+    if not state["results"]:
+        return question
+    results = "\n".join(f"- {result}" for result in state["results"])
+    return f"{question}\n\nІнші агенти вже з'ясували або зробили:\n{results}"
+
+
+def make_agent_node(name: str, agent: CompiledStateGraph) -> Node:
+    """Загорнути ReAct-цикл агента у вузол великого графа.
+
+    Уся переписка агента лишається всередині; у спільний стан іде один рядок підсумку.
+    """
+
+    async def node(state: MASState) -> dict:
+        """Запустити цикл на завданні з agent_task і дописати підсумок у results."""
+        final = await agent.ainvoke(
+            {
+                "messages": [HumanMessage(agent_task(state))],
+                "steps": 0,
+                "started_at": time.monotonic(),
+                "stop_reason": None,
+            }
+        )
+        if final["stop_reason"]:
+            summary = STOP_REASONS[final["stop_reason"]]
+        else:
+            summary = final["messages"][-1].text
+        return {"results": [*state["results"], f"{name}: {summary}"]}
+
+    return node
+
+
+# ============================== Граф ==============================
 
 
 def build_graph(decide: Decide, agents: dict[str, Node], finish: Node):
