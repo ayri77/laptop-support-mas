@@ -17,7 +17,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
-from prompts import DIAGNOSTICIAN_PROMPT
+from prompts import DIAGNOSTICIAN_PROMPT, RESEARCHER_PROMPT
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
@@ -103,6 +103,7 @@ Node = Callable[[MASState], Awaitable[dict]]
 
 # Кожен агент отримує лише свої інструменти: чого немає в списку, того він викликати не може.
 DIAGNOSTICIAN_TOOLS = ("get_inventory", "get_resource_metrics", "compare_snapshots")
+RESEARCHER_TOOLS = ("search_knowledge",)
 
 
 def pick_tools(tools: list[BaseTool], names: tuple[str, ...]) -> list[BaseTool]:
@@ -153,6 +154,12 @@ def make_diagnostician(llm: BaseChatModel, tools: list[BaseTool], data_summary: 
     prompt = DIAGNOSTICIAN_PROMPT.format(data_summary=data_summary, now=f"{config.now():%Y-%m-%d %H:%M}")
     agent = build_react_agent(llm, pick_tools(tools, DIAGNOSTICIAN_TOOLS), prompt)
     return make_agent_node("diagnostician", agent)
+
+
+def make_researcher(llm: BaseChatModel, tools: list[BaseTool]) -> Node:
+    """Довідковий агент: сам обирає, що шукати в базі знань, і за потреби шукає ще раз."""
+    agent = build_react_agent(llm, pick_tools(tools, RESEARCHER_TOOLS), RESEARCHER_PROMPT)
+    return make_agent_node("researcher", agent)
 
 
 # ============================== Граф ==============================

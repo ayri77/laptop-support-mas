@@ -10,12 +10,14 @@ from pydantic import ValidationError
 import config
 from mas_langgraph import (
     DIAGNOSTICIAN_TOOLS,
+    RESEARCHER_TOOLS,
     MASState,
     RouteDecision,
     agent_task,
     build_graph,
     make_agent_node,
     make_diagnostician,
+    make_researcher,
     make_supervisor,
     new_state,
     pick_tools,
@@ -337,3 +339,23 @@ class TestMakeDiagnostician:
         assert "Дані є за 9 і 16 листопада" in prompt
         assert f"{config.now():%Y-%m-%d %H:%M}" in prompt
         assert "{" not in prompt
+
+
+class TestMakeResearcher:
+    async def run(self, *answers):
+        """Агентові дають усі інструменти системи; повертає модель і оновлення стану."""
+        model = ScriptedModel(*answers)
+        node = make_researcher(model, named_tools("disable_startup_item", *DIAGNOSTICIAN_TOOLS, *RESEARCHER_TOOLS))
+        return model, await node(new_state("Чи можна вимкнути Steam?"))
+
+    async def test_result_is_signed(self):
+        _, update = await self.run(AIMessage("Можна"))
+        assert update == {"results": ["researcher: Можна"]}
+
+    async def test_only_search(self):
+        model, _ = await self.run(AIMessage("Можна"))
+        assert model.bound == ["search_knowledge"]
+
+    async def test_own_prompt(self):
+        model, _ = await self.run(AIMessage("Можна"))
+        assert "довідковий агент" in model.seen[0][0].text

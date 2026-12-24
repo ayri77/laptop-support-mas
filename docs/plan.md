@@ -46,7 +46,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 |---|---|---|---|
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
-| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3: а) база ✅, б) пошук 9/10 ✅, далі в) довідковий агент |
+| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3 ✅, далі 2.4 |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ⏳ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
@@ -203,3 +203,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 24.12 | 2.2 б) цикл ReAct | 15 |
 | 24.12 | 2.2 в) вузол агента | 10 |
 | 24.12 | 2.2 г) pick_tools, make_diagnostician | 15 |
+| 24.12 | 2.3 в) make_researcher | 5 |
