@@ -1,13 +1,13 @@
 """Специфікація каркаса MAS (крок 2.1). Без моделі й мережі."""
 
 import pytest
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 import config
-from mas_langgraph import MASState, RouteDecision, make_supervisor, new_state, route
+from mas_langgraph import MASState, RouteDecision, build_graph, make_supervisor, new_state, route
 
 
 class TestRouteDecision:
@@ -143,3 +143,81 @@ class TestRoute:
     @pytest.mark.parametrize("name", ["diagnostician", "optimizer", "researcher", "general", "finish"])
     def test_follows_supervisor(self, name):
         assert route({**new_state("Чому гальмує?"), "current_agent": name}) == name
+
+
+AGENTS = ("diagnostician", "optimizer", "researcher", "general")
+
+
+def stub_agent(name: str):
+    """Заглушка агента: дописує свій підсумок і скільки підсумків побачила до себе."""
+
+    async def agent(state: MASState) -> dict:
+        return {"results": [*state["results"], f"{name}: бачу {len(state['results'])}"]}
+
+    return agent
+
+
+async def stub_finish(state: MASState) -> dict:
+    """Заглушка відповіді: склеює підсумки агентів."""
+    return {"messages": [AIMessage("; ".join(state["results"]))], "completed": True}
+
+
+def stub_graph(*actions: str):
+    """Граф із заглушками. Супервізор видає actions по черзі, остання повторюється."""
+    queue = list(actions)
+
+    async def decide(state: MASState) -> RouteDecision:
+        action = queue.pop(0) if len(queue) > 1 else queue[0]
+        return RouteDecision(action=action, reasoning="тому що")
+
+    return build_graph(decide, {name: stub_agent(name) for name in AGENTS}, stub_finish)
+
+
+async def visited(graph) -> list[str]:
+    """Назви вузлів у тому порядку, в якому їх пройшов граф."""
+    return [name async for chunk in graph.astream(new_state("Чому гальмує?"), stream_mode="updates") for name in chunk]
+
+
+class TestBuildGraph:
+    @pytest.mark.parametrize("name", AGENTS)
+    async def test_one_agent(self, name):
+        assert await visited(stub_graph(name, "finish")) == ["supervisor", name, "supervisor", "finish"]
+
+    async def test_two_agents_through_supervisor(self):
+        assert await visited(stub_graph("diagnostician", "optimizer", "finish")) == [
+            "supervisor",
+            "diagnostician",
+            "supervisor",
+            "optimizer",
+            "supervisor",
+            "finish",
+        ]
+
+    async def test_finish_at_once(self):
+        assert await visited(stub_graph("finish")) == ["supervisor", "finish"]
+
+    async def test_next_agent_sees_previous_result(self):
+        final = await stub_graph("diagnostician", "optimizer", "finish").ainvoke(new_state("Чому гальмує?"))
+        assert final["results"] == ["diagnostician: бачу 0", "optimizer: бачу 1"]
+
+    async def test_final_state(self):
+        final = await stub_graph("general", "finish").ainvoke(new_state("Привіт"))
+        assert [message.text for message in final["messages"]] == ["Привіт", "general: бачу 0"]
+        assert final["completed"] is True
+        assert final["step_count"] == 1
+
+    async def test_endless_supervisor_is_stopped(self, monkeypatch):
+        # супервізор щоразу кличе того самого агента: зупиняє межа, а не модель
+        monkeypatch.setattr(config, "MAX_AGENT_CALLS", 3)
+        nodes = await visited(stub_graph("diagnostician"))
+        assert nodes.count("diagnostician") == 3
+        assert nodes[-2:] == ["supervisor", "finish"]
+
+    def test_edges_form_a_star(self):
+        edges = {(edge.source, edge.target) for edge in stub_graph("finish").get_graph().edges}
+        assert edges == {
+            (START, "supervisor"),
+            *(("supervisor", name) for name in (*AGENTS, "finish")),
+            *((name, "supervisor") for name in AGENTS),
+            ("finish", END),
+        }

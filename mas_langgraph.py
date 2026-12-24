@@ -8,6 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage, HumanMessage
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
 
@@ -86,3 +87,28 @@ def make_supervisor(decide: Decide):
 def route(state: MASState) -> str:
     """Умовне ребро після супервізора: назва вузла, куди йти далі."""
     return state["current_agent"]
+
+
+# ============================== Граф ==============================
+
+# Вузол графа: отримує стан, повертає лише змінені поля.
+Node = Callable[[MASState], Awaitable[dict]]
+
+
+def build_graph(decide: Decide, agents: dict[str, Node], finish: Node):
+    """Зібрати граф-«зірку»: супервізор у центрі, кожен агент повертає керування йому.
+
+    agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
+    finish — вузол, який пише відповідь користувачеві.
+    """
+    builder = StateGraph(MASState)
+    builder.add_node("supervisor", make_supervisor(decide))
+    builder.add_node("finish", finish)
+    builder.add_edge(START, "supervisor")
+    for name, agent in agents.items():
+        builder.add_node(name, agent)
+        builder.add_edge(name, "supervisor")
+    # Список можливих шляхів: без нього LangGraph вважає, що route може повести в будь-який вузол.
+    builder.add_conditional_edges("supervisor", route, [*agents, "finish"])
+    builder.add_edge("finish", END)
+    return builder.compile()
