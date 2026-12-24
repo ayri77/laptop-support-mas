@@ -4,11 +4,14 @@
 """
 
 import operator
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.messages import AnyMessage, HumanMessage
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, Field
+
+import config
 
 
 class MASState(TypedDict):
@@ -57,3 +60,29 @@ def new_state(question: str) -> MASState:
         "trajectory": [],
         "pending_approval": False,
     }
+
+
+# ============================== Супервізор ==============================
+
+# Хто саме вирішує: у тестах — готові рішення, на кроці 2.5 — модель.
+Decide = Callable[[MASState], Awaitable[RouteDecision]]
+
+
+def make_supervisor(decide: Decide):
+    """Створити вузол супервізора: він питає рішення в decide і стежить за межею викликів."""
+
+    async def supervisor(state: MASState) -> dict:
+        """Обрати, хто працює далі. Повертає лише ті поля стану, які змінилися."""
+        if state["step_count"] >= config.MAX_AGENT_CALLS:
+            return {"current_agent": "finish"}
+        decision = await decide(state)
+        if decision.action == "finish":
+            return {"current_agent": "finish"}
+        return {"current_agent": decision.action, "step_count": state["step_count"] + 1}
+
+    return supervisor
+
+
+def route(state: MASState) -> str:
+    """Умовне ребро після супервізора: назва вузла, куди йти далі."""
+    return state["current_agent"]

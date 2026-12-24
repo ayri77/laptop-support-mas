@@ -6,7 +6,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
-from mas_langgraph import MASState, RouteDecision, new_state
+import config
+from mas_langgraph import MASState, RouteDecision, make_supervisor, new_state, route
 
 
 class TestRouteDecision:
@@ -73,3 +74,72 @@ class TestNewState:
         assert [m.text for m in state["messages"]] == ["перше", "друге"]
         assert state["results"] == ["general: ок"]
         assert len(state["trajectory"]) == 2
+
+
+class Decisions:
+    """Замість моделі: віддає одну й ту саму дію і запам'ятовує, який стан їй показали."""
+
+    def __init__(self, action: str):
+        self.action = action
+        self.seen: list[MASState] = []
+
+    async def __call__(self, state: MASState) -> RouteDecision:
+        self.seen.append(state)
+        return RouteDecision(action=self.action, reasoning="тому що")
+
+
+def state_after(step_count: int) -> MASState:
+    """Стан, у якому вже викликано step_count агентів."""
+    return {**new_state("Чому гальмує?"), "step_count": step_count}
+
+
+class TestSupervisor:
+    @pytest.mark.parametrize("action", ["diagnostician", "optimizer", "researcher", "general"])
+    async def test_agent_chosen(self, action):
+        update = await make_supervisor(Decisions(action))(state_after(0))
+        assert update["current_agent"] == action
+        assert update["step_count"] == 1
+
+    async def test_counter_grows_from_state(self):
+        update = await make_supervisor(Decisions("optimizer"))(state_after(2))
+        assert update["step_count"] == 3
+
+    async def test_finish_is_not_an_agent_call(self):
+        # finish — не агент, лічильник лишається як був
+        update = await make_supervisor(Decisions("finish"))(state_after(2))
+        assert update["current_agent"] == "finish"
+        assert update.get("step_count", 2) == 2
+
+    async def test_decide_sees_whole_state(self):
+        decide = Decisions("general")
+        state = state_after(1)
+        await make_supervisor(decide)(state)
+        assert decide.seen == [state]
+
+    async def test_last_allowed_call(self, monkeypatch):
+        monkeypatch.setattr(config, "MAX_AGENT_CALLS", 3)
+        update = await make_supervisor(Decisions("general"))(state_after(2))
+        assert update["current_agent"] == "general"
+        assert update["step_count"] == 3
+
+    @pytest.mark.parametrize("step_count", [3, 4])
+    async def test_limit_finishes_without_asking(self, monkeypatch, step_count):
+        # межу вичерпано: модель не питаємо взагалі, це зайві токени
+        monkeypatch.setattr(config, "MAX_AGENT_CALLS", 3)
+        decide = Decisions("diagnostician")
+        update = await make_supervisor(decide)(state_after(step_count))
+        assert update["current_agent"] == "finish"
+        assert update.get("step_count", step_count) == step_count
+        assert decide.seen == []
+
+    async def test_state_not_changed_in_place(self):
+        # стан оновлює LangGraph за тим, що повернув вузол
+        state = state_after(1)
+        await make_supervisor(Decisions("general"))(state)
+        assert state == {**state_after(1), "messages": state["messages"]}
+
+
+class TestRoute:
+    @pytest.mark.parametrize("name", ["diagnostician", "optimizer", "researcher", "general", "finish"])
+    def test_follows_supervisor(self, name):
+        assert route({**new_state("Чому гальмує?"), "current_agent": name}) == name
