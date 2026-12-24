@@ -1,0 +1,49 @@
+"""ReAct-цикл, спільний для агентів MAS: модель → guard → інструменти → знову модель.
+
+Агенти відрізняються лише інструментами й системним промптом.
+"""
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import SystemMessage
+from langchain_core.tools import BaseTool
+from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.prebuilt import ToolNode
+
+from safety import guard
+
+
+class ReactState(MessagesState):
+    """Внутрішній стан одного агента: своя переписка (messages) і дані для guard."""
+
+    steps: int  # скільки разів уже питали модель
+    started_at: float  # початок роботи агента, з time.monotonic()
+    stop_reason: str | None  # чому зупинив guard: loop, timeout, step_limit; None — модель відповіла сама
+
+
+def after_guard(state: ReactState) -> str:
+    """Умовне ребро після guard: "tools" або END."""
+    if state["stop_reason"]:
+        return END
+    if state["messages"][-1].tool_calls:
+        return "tools"
+    return END
+
+
+def build_react_agent(llm: BaseChatModel, tools: list[BaseTool], system_prompt: str) -> CompiledStateGraph:
+    """Зібрати цикл агента. Системний промпт іде лише в запит до моделі, у стан не потрапляє."""
+    llm_with_tools = llm.bind_tools(tools)
+
+    async def call_model(state: ReactState) -> dict:
+        messages = [SystemMessage(system_prompt), *state["messages"]]
+        return {"messages": [await llm_with_tools.ainvoke(messages)], "steps": state["steps"] + 1}
+
+    builder = StateGraph(ReactState)
+    builder.add_node("model", call_model)
+    builder.add_node("guard", guard)
+    builder.add_node("tools", ToolNode(tools))
+    builder.add_edge(START, "model")
+    builder.add_edge("model", "guard")
+    builder.add_conditional_edges("guard", after_guard, ["tools", END])
+    builder.add_edge("tools", "model")
+    return builder.compile()
