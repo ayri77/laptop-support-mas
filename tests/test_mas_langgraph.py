@@ -1,8 +1,8 @@
 """Специфікація каркаса MAS (крок 2.1). Без моделі й мережі."""
 
 import pytest
-from fakes import ScriptedModel, calls, double
-from langchain_core.messages import AIMessage, HumanMessage
+from fakes import SchemaModel, ScriptedModel, calls, double
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
@@ -17,7 +17,9 @@ from mas_langgraph import (
     agent_task,
     build_graph,
     make_agent_node,
+    make_decide,
     make_diagnostician,
+    make_general,
     make_optimizer,
     make_optimizer_node,
     make_researcher,
@@ -27,6 +29,7 @@ from mas_langgraph import (
     route,
 )
 from optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
+from prompts import GENERAL_PROMPT, SUPERVISOR_PROMPT
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
@@ -399,24 +402,12 @@ class TestMakeOptimizerNode:
         assert state["results"] == ["diagnostician: з'явився Steam"]  # старий список не змінено
 
 
-class ScriptedOptimizerModel(ScriptedModel):
-    """Окремий сценарій для кожної схеми: планувальник і репланувальник — та сама модель з різними схемами."""
-
-    def __init__(self, *answers, plans: list[Plan], decisions: list[ReplanDecision]):
-        super().__init__(*answers)
-        self.by_schema = {Plan: ScriptedModel(*plans), ReplanDecision: ScriptedModel(*decisions)}
-
-    def with_structured_output(self, schema):
-        return self.by_schema[schema]
-
-
 class TestMakeOptimizer:
     async def run(self):
         """Один крок плану від початку до кінця; агентові дають усі інструменти системи."""
-        model = ScriptedOptimizerModel(
+        model = SchemaModel(
             AIMessage("є Steam"),
-            plans=[Plan(goal="мета", steps=["глянути"])],
-            decisions=[ReplanDecision(reasoning="усе", action="finish")],
+            objects=[Plan(goal="мета", steps=["глянути"]), ReplanDecision(reasoning="усе", action="finish")],
         )
         node = make_optimizer(
             model, named_tools(*DIAGNOSTICIAN_TOOLS, *OPTIMIZER_TOOLS[1:]), "Захищено: SecurityHealth"
@@ -437,3 +428,46 @@ class TestMakeOptimizer:
             prompt = model.by_schema[schema].seen[0][0].text
             assert all(name in prompt for name in OPTIMIZER_TOOLS)
             assert "Захищено: SecurityHealth" in prompt
+
+
+class TestMakeDecide:
+    async def run(self, state: MASState):
+        """Модель віддає одне готове рішення; повертає те, що отримала модель, і рішення decide."""
+        self.answer = RouteDecision(action="optimizer", reasoning="причину знайдено")
+        model = SchemaModel(objects=[self.answer])
+        decision = await make_decide(model)(state)
+        assert model.bound == []  # супервізор інструментів не має
+        [seen] = model.by_schema[RouteDecision].seen
+        return seen, decision
+
+    async def test_returns_model_decision(self):
+        _, decision = await self.run(new_state("Вимкни зайве"))
+        assert decision == self.answer
+
+    async def test_model_sees_question(self):
+        seen, _ = await self.run(new_state("Вимкни зайве"))
+        assert seen == [SystemMessage(SUPERVISOR_PROMPT), HumanMessage("Вимкни зайве")]
+
+    async def test_model_sees_earlier_results(self):
+        state = new_state("Вимкни зайве") | {"results": ["diagnostician: з'явився Steam"]}
+        seen, _ = await self.run(state)
+        assert seen == [SystemMessage(SUPERVISOR_PROMPT), HumanMessage(agent_task(state))]
+
+
+class TestMakeGeneral:
+    async def run(self, **changes):
+        model = ScriptedModel(AIMessage("Вітаю!"))
+        return model, await make_general(model)(new_state("Привіт") | changes)
+
+    async def test_result_is_signed(self):
+        _, update = await self.run()
+        assert update == {"results": ["general: Вітаю!"]}
+
+    async def test_keeps_earlier_results(self):
+        _, update = await self.run(results=["researcher: порада"])
+        assert update == {"results": ["researcher: порада", "general: Вітаю!"]}
+
+    async def test_model_sees_prompt_and_question(self):
+        model, _ = await self.run()
+        assert model.seen == [[SystemMessage(GENERAL_PROMPT), HumanMessage("Привіт")]]
+        assert model.bound == []

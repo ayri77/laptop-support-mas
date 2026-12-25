@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
@@ -29,9 +29,11 @@ from optimizer import (
 from prompts import (
     DIAGNOSTICIAN_PROMPT,
     EXECUTOR_PROMPT,
+    GENERAL_PROMPT,
     PLANNER_PROMPT,
     REPLANNER_PROMPT,
     RESEARCHER_PROMPT,
+    SUPERVISOR_PROMPT,
     tools_menu,
 )
 from react_agent import build_react_agent, run_react_agent
@@ -87,8 +89,19 @@ def new_state(question: str) -> MASState:
 
 # ============================== Супервізор ==============================
 
-# Хто саме вирішує: у тестах — готові рішення, на кроці 2.5 — модель.
+# Хто саме вирішує: модель (make_decide), а в тестах — готові рішення.
 Decide = Callable[[MASState], Awaitable[RouteDecision]]
+
+
+def make_decide(llm: BaseChatModel) -> Decide:
+    """Рішення супервізора від моделі. Інструментів вона не отримує: лише обирає агента."""
+    router = llm.with_structured_output(RouteDecision)
+
+    async def decide(state: MASState) -> RouteDecision:
+        """Обрати, хто працює далі, за питанням і підсумками агентів."""
+        return await router.ainvoke([SystemMessage(SUPERVISOR_PROMPT), HumanMessage(agent_task(state))])
+
+    return decide
 
 
 def make_supervisor(decide: Decide):
@@ -165,6 +178,17 @@ def make_researcher(llm: BaseChatModel, tools: list[BaseTool]) -> Node:
     """Довідковий агент: сам обирає, що шукати в базі знань, і за потреби шукає ще раз."""
     agent = build_react_agent(llm, pick_tools(tools, RESEARCHER_TOOLS), RESEARCHER_PROMPT)
     return make_agent_node("researcher", agent)
+
+
+def make_general(llm: BaseChatModel) -> Node:
+    """Агент загальних запитів: одна відповідь моделі, без інструментів і циклу."""
+
+    async def node(state: MASState) -> dict:
+        """Спитати модель і дописати її відповідь у results."""
+        answer = await llm.ainvoke([SystemMessage(GENERAL_PROMPT), HumanMessage(agent_task(state))])
+        return {"results": [*state["results"], f"general: {answer.text}"]}
+
+    return node
 
 
 def make_optimizer_node(optimizer: CompiledStateGraph) -> Node:
