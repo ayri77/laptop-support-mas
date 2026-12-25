@@ -13,6 +13,7 @@ ENV_PATH = PROJECT_DIR / ".env"
 CASE_DIR = PROJECT_DIR / "data" / "sample_case"
 METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
+TRAJECTORY_PATH = PROJECT_DIR / "trajectory.json"
 
 # Дії агента над системою. Знімки кейсу не змінюються ніколи: дії лежать окремо, у git файл не йде.
 # Змінну LAPTOP_ACTIONS_PATH задає mcp_client.py: сервер працює окремим процесом і має писати в той самий файл.

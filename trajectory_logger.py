@@ -4,11 +4,13 @@
 всередині агентів, тож кроки записуємо одразу, коли модель або інструмент відповіли.
 """
 
+import json
 import time
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from pathlib import Path
 from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackHandler
@@ -125,3 +127,35 @@ def logged(agent_name: str, node: Callable[[dict], Awaitable[dict]]) -> Callable
         return {**update, "trajectory": steps}
 
     return logged_node
+
+
+# ============================== Підрахунок і файл ==============================
+
+
+def tokens_by(field: str, steps: list[dict]) -> dict[str, dict]:
+    """Скільки викликів моделі й токенів припадає на кожне значення поля: agent_name або node."""
+    tokens = {}
+    for step in steps:
+        usage = step.get("usage")
+        if usage:
+            name = step[field]
+            row = tokens.setdefault(name, {"calls": 0, "input_tokens": 0, "output_tokens": 0})
+            row["calls"] += 1
+            row["input_tokens"] += usage["input_tokens"]
+            row["output_tokens"] += usage["output_tokens"]
+
+    return tokens
+
+
+def run_record(question: str, steps: list[dict]) -> dict:
+    """Один прогін для trajectory.json: питання, токени кожного агента і пронумеровані кроки."""
+    return {
+        "question": question,
+        "tokens": tokens_by("agent_name", steps),
+        "steps": [{"n": n, **step} for n, step in enumerate(steps, start=1)],
+    }
+
+
+def save_trajectory(runs: list[dict], path: Path) -> None:
+    """Записати прогони (кожен — з run_record) у файл; старий вміст замінюється."""
+    path.write_text(json.dumps({"runs": runs}, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -7,12 +7,12 @@
 import asyncio
 import sys
 
-from langchain_core.callbacks import UsageMetadataCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.resources import get_mcp_resource
 from langchain_mcp_adapters.tools import load_mcp_tools
 
+import config
 from knowledge import search_knowledge
 from llm import make_llm
 from mas_langgraph import (
@@ -26,6 +26,7 @@ from mas_langgraph import (
     new_state,
 )
 from mcp_client import laptop_session
+from trajectory_logger import run_record, save_trajectory, tokens_by
 
 # Готові питання. Назва — кого на ньому очікуємо побачити; обирає агента все одно супервізор.
 QUESTIONS = {
@@ -83,6 +84,16 @@ def describe(update: dict) -> list[str]:
     return lines
 
 
+def print_tokens(steps: list[dict]) -> None:
+    """Таблиця: скільки викликів моделі й токенів витратив кожен вузол."""
+    table = tokens_by("node", steps)
+    print(f"\n{'вузол':<32}{'викликів':>9}{'вхідних':>10}{'вихідних':>10}")
+    for node, row in table.items():
+        print(f"{node:<32}{row['calls']:>9}{row['input_tokens']:>10}{row['output_tokens']:>10}")
+    totals = [sum(row[key] for row in table.values()) for key in ("calls", "input_tokens", "output_tokens")]
+    print(f"{'разом':<32}{totals[0]:>9}{totals[1]:>10}{totals[2]:>10}")
+
+
 async def main(question: str) -> None:
     """Поставити системі питання і показати кожен крок, також усередині агентів."""
     llm = make_llm()
@@ -101,15 +112,17 @@ async def main(question: str) -> None:
         graph = build_graph(make_decide(llm), agents, make_finish(llm, session))
 
         print(f"ПИТАННЯ: {question}\n")
-        usage = UsageMetadataCallbackHandler()  # рахує токени всіх викликів моделі, також у підграфах
+        steps = []
         # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа
-        async for _, chunk in graph.astream(
-            new_state(question), {"callbacks": [usage]}, stream_mode="updates", subgraphs=True
-        ):
+        async for _, chunk in graph.astream(new_state(question), stream_mode="updates", subgraphs=True):
             for update in chunk.values():
-                for line in describe(update or {}):  # guard без зупинки нічого не змінює
+                update = update or {}  # guard без зупинки нічого не змінює
+                steps.extend(update.get("trajectory", []))
+                for line in describe(update):
                     print(line)
-        print(f"\nТокенів: {sum(item['total_tokens'] for item in usage.usage_metadata.values())}")
+
+    save_trajectory([run_record(question, steps)], config.TRAJECTORY_PATH)
+    print_tokens(steps)
 
 
 if __name__ == "__main__":

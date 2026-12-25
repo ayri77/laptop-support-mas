@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from mas_langgraph import RouteDecision, build_graph, make_agent_node, new_state
 from react_agent import build_react_agent, run_react_agent
-from trajectory_logger import logged, model_step, record_steps, tool_step
+from trajectory_logger import logged, model_step, record_steps, run_record, save_trajectory, tokens_by, tool_step
 
 USAGE = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
 
@@ -152,3 +152,70 @@ class TestGraphTrajectory:
             ("supervisor", "supervisor"),
             ("finish", "finish"),
         ]
+
+
+def step(agent_name: str, node: str, tokens: tuple[int, int] | None = None, type: str = "model") -> dict:
+    """Скорочений крок журналу; tokens — вхідні й вихідні, None — модель їх не повідомила."""
+    usage = tokens and {"input_tokens": tokens[0], "output_tokens": tokens[1], "total_tokens": sum(tokens)}
+    fields = {"usage": usage} if type == "model" else {"tool": "get_inventory"}
+    return {"agent_name": agent_name, "node": node, "type": type, **fields}
+
+
+STEPS = [
+    step("supervisor", "supervisor", (100, 10)),
+    step("optimizer", "optimizer/planner", (500, 50)),
+    step("optimizer", "optimizer/executor/tools", type="tool"),
+    step("optimizer", "optimizer/replanner", (300, 30)),
+    step("supervisor", "supervisor", (200, 20)),
+]
+
+
+class TestTokensBy:
+    def test_by_agent(self):
+        assert tokens_by("agent_name", STEPS) == {
+            "supervisor": {"calls": 2, "input_tokens": 300, "output_tokens": 30},
+            "optimizer": {"calls": 2, "input_tokens": 800, "output_tokens": 80},
+        }
+
+    def test_by_node(self):
+        # вузол лише з інструментами токенів не витрачає, тож у підрахунок не потрапляє
+        assert tokens_by("node", STEPS) == {
+            "supervisor": {"calls": 2, "input_tokens": 300, "output_tokens": 30},
+            "optimizer/planner": {"calls": 1, "input_tokens": 500, "output_tokens": 50},
+            "optimizer/replanner": {"calls": 1, "input_tokens": 300, "output_tokens": 30},
+        }
+
+    def test_steps_without_usage_are_skipped(self):
+        # модель не повідомила токени або впала з помилкою: у такому записі поля usage немає зовсім
+        failed = {"agent_name": "general", "node": "general", "type": "model", "error": "RuntimeError()"}
+        assert tokens_by("agent_name", [step("general", "general"), failed]) == {}
+
+    def test_empty(self):
+        assert tokens_by("agent_name", []) == {}
+
+
+class TestRunRecord:
+    def test_question_tokens_and_numbered_steps(self):
+        record = run_record("Вимкни зайве", STEPS)
+        assert set(record) == {"question", "tokens", "steps"}
+        assert record["question"] == "Вимкни зайве"
+        assert record["tokens"] == tokens_by("agent_name", STEPS)
+        assert record["steps"] == [{"n": n, **one} for n, one in enumerate(STEPS, start=1)]
+
+    def test_number_goes_first(self):
+        # у файлі номер має стояти на початку запису: так журнал легше читати
+        [first, *_] = run_record("питання", STEPS)["steps"]
+        assert next(iter(first)) == "n"
+
+    def test_steps_are_not_changed(self):
+        run_record("питання", STEPS)
+        assert "n" not in STEPS[0]
+
+
+class TestSaveTrajectory:
+    def test_file(self, tmp_path):
+        runs = [{"question": "Чому гальмує?", "tokens": {}, "steps": []}]
+        save_trajectory(runs, tmp_path / "trajectory.json")
+        text = (tmp_path / "trajectory.json").read_text(encoding="utf-8")
+        assert json.loads(text) == {"runs": runs}
+        assert "Чому гальмує?" in text  # українською, а не кодами символів
