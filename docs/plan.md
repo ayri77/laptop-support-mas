@@ -47,7 +47,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
 | 2 | MAS у LangGraph (Завд. 1) | 30 | ✅ 25.12; схема в `docs/architecture.md` |
-| 3 | Guardrails і HITL (Завд. 4) | 15 | 🔄 3.1 |
+| 3 | Guardrails і HITL (Завд. 4) | 15 | 🔄 3.1 ✅ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
 | 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | ⏳ |
@@ -268,3 +268,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 25.12 | 2.6 в) trajectory.json | 15 |
 | 25.12 | 2.7 а) база й відновлення | 10 |
 | 25.12 | 3.1 а) input_guardrail | 10 |
+| 25.12 | 3.1 б) вузол input_guard | 10 |

@@ -9,7 +9,16 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from mas_langgraph import RouteDecision, build_graph, make_agent_node, new_state
 from react_agent import build_react_agent, run_react_agent
-from trajectory_logger import logged, model_step, record_steps, run_record, save_trajectory, tokens_by, tool_step
+from trajectory_logger import (
+    guard_step,
+    logged,
+    model_step,
+    record_steps,
+    run_record,
+    save_trajectory,
+    tokens_by,
+    tool_step,
+)
 
 USAGE = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
 
@@ -73,6 +82,18 @@ class TestToolStep:
 def react_agent():
     """Справжній ReAct-цикл: модель викликає double, а потім відповідає."""
     return build_react_agent(EventModel(responses=[calls(2), AIMessage("буде 4")]), [double], "промпт")
+
+
+class TestGuardStep:
+    def test_who_and_why(self):
+        step = guard_step("input_guard", "Питання задовге")
+        assert datetime.fromisoformat(step.pop("timestamp")).tzinfo is not None
+        assert step == {
+            "agent_name": "input_guard",
+            "node": "input_guard",
+            "type": "guard",
+            "reason": "Питання задовге",
+        }
 
 
 class TestRecordSteps:

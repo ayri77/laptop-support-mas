@@ -19,6 +19,7 @@ from mcp import ClientSession
 from pydantic import BaseModel, Field
 
 import config
+from guardrails import clean_text, input_guardrail
 from optimizer import (
     Plan,
     ReplanDecision,
@@ -40,7 +41,7 @@ from prompts import (
     tools_menu,
 )
 from react_agent import build_react_agent, run_react_agent
-from trajectory_logger import logged
+from trajectory_logger import guard_step, logged
 
 
 class MASState(TypedDict):
@@ -89,6 +90,31 @@ def new_state(question: str) -> MASState:
         "trajectory": [],
         "pending_approval": False,
     }
+
+
+# ============================== Вхідна перевірка ==============================
+
+
+async def input_guard(state: MASState) -> dict:
+    """Перший вузол графа: перевірити питання до будь-якого виклику моделі.
+
+    Питання пропущено — замінити його очищеним. Відхилено — одразу дати відмову як відповідь.
+    """
+    question = state["messages"][-1]
+    passed, text = input_guardrail(question.text)  # text — очищене питання або текст відмови
+    if not passed:
+        return {
+            "messages": [AIMessage(text)],
+            "completed": True,
+            "trajectory": [guard_step("input_guard", text)],
+        }
+    # той самий id: add_messages замінить питання, а не додасть друге
+    return {"messages": [HumanMessage(text, id=question.id)]}
+
+
+def after_input_guard(state: MASState) -> str:
+    """Умовне ребро після перевірки: END, якщо відмову вже дано, інакше supervisor."""
+    return END if state["completed"] else "supervisor"
 
 
 # ============================== Супервізор ==============================
@@ -250,16 +276,19 @@ def make_finish(llm: BaseChatModel, session: ClientSession) -> Node:
 def build_graph(
     decide: Decide, agents: dict[str, Node], finish: Node, checkpointer: BaseCheckpointSaver | None = None
 ) -> CompiledStateGraph:
-    """Зібрати граф-«зірку»: супервізор у центрі, кожен агент повертає керування йому.
+    """Зібрати граф: перевірка питання, далі «зірка» — супервізор у центрі, кожен агент повертає керування йому.
 
     agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
     finish — вузол, який пише відповідь користувачеві.
     checkpointer — куди зберігати стан після кожного вузла; None — не зберігати.
     """
     builder = StateGraph(MASState)
+    # без logged: моделі тут немає, а запис про відмову вузол додає сам
+    builder.add_node("input_guard", input_guard)
     builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
     builder.add_node("finish", logged("finish", finish))
-    builder.add_edge(START, "supervisor")
+    builder.add_edge(START, "input_guard")
+    builder.add_conditional_edges("input_guard", after_input_guard, ["supervisor", END])
     for name, agent in agents.items():
         builder.add_node(name, logged(name, agent))
         builder.add_edge(name, "supervisor")
@@ -281,6 +310,7 @@ async def graph_input(graph: CompiledStateGraph, thread_id: str, question: str) 
     """Що передати графу: None — продовжити перерване питання, new_state — почати нове."""
     saved = await graph.aget_state(thread(thread_id))
     # next порожній, якщо питання вже завершено або розмови ще не було; тоді й messages може не бути
-    if saved.next and saved.values["messages"][-1].text == question:
+    # у базі питання може бути вже очищеним (після input_guard), тож очищуємо обидва
+    if saved.next and clean_text(saved.values["messages"][-1].text) == clean_text(question):
         return None
     return new_state(question)

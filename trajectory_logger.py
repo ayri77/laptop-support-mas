@@ -44,6 +44,17 @@ def tool_step(message: ToolMessage, args: dict) -> dict:
     }
 
 
+def guard_step(agent_name: str, reason: str) -> dict:
+    """Запис про спрацювання захисту: хто зупинив запит і чому. Моделі тут немає, тож немає й токенів."""
+    return {
+        "agent_name": agent_name,
+        "node": agent_name,
+        "timestamp": datetime.now(config.timezone).isoformat(timespec="seconds"),
+        "type": "guard",
+        "reason": reason,
+    }
+
+
 # ============================== Слухач: ловить усі виклики моделі й інструментів ==============================
 
 
