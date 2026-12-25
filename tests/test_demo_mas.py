@@ -2,7 +2,7 @@
 
 from langchain_core.tools import tool
 
-from demo_mas import hold_back
+from demo_mas import hold_back, route_of
 
 
 class TestHoldBack:
@@ -21,3 +21,13 @@ class TestHoldBack:
         result = await held.ainvoke({"name": "Steam", "reason": "гра"})
         assert result["status"] == "not_confirmed"
         assert done == []
+
+
+class TestRouteOf:
+    def test_agents_in_order_without_repeats(self):
+        names = ["supervisor", "diagnostician", "diagnostician", "supervisor", "optimizer", "supervisor", "finish"]
+        assert route_of([{"agent_name": name} for name in names]) == "diagnostician → optimizer"
+
+    def test_agent_called_twice(self):
+        names = ["supervisor", "researcher", "supervisor", "optimizer", "supervisor", "researcher"]
+        assert route_of([{"agent_name": name} for name in names]) == "researcher → optimizer → researcher"

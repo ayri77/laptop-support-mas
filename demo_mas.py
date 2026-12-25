@@ -1,7 +1,8 @@
 """Живий прогін MAS: хід роботи агентів і відповідь у консолі.
 
-Запуск: uv run python demo_mas.py both. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
-Аргумент — назва готового питання з QUESTIONS або власне питання в лапках.
+Запуск: uv run python demo_mas.py all — усі готові питання підряд, журнал у trajectory.json.
+Замість all — назва одного питання з QUESTIONS або власне питання в лапках; журнал тоді в runs/.
+Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
 
 Відновлення після краху — дві команди:
     uv run python demo_mas.py crash    процес обриває сам себе посеред плану оптимізатора
@@ -11,12 +12,15 @@
 import asyncio
 import os
 import sys
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.resources import get_mcp_resource
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.graph.state import CompiledStateGraph
 
 import config
 from knowledge import search_knowledge
@@ -116,13 +120,22 @@ class CrashAfterStep:
             self.step_done = True
 
 
-async def main(question: str, thread_id: str, resume: bool = False, crash: CrashAfterStep | None = None) -> None:
-    """Поставити системі питання і показати кожен крок, також усередині агентів."""
+def route_of(steps: list[dict]) -> str:
+    """Які агенти працювали, по порядку: "diagnostician → optimizer". Супервізор і finish є завжди, їх не пишемо."""
+    names = []
+    for step in steps:
+        name = step["agent_name"]
+        if name not in ("supervisor", "finish") and name not in names[-1:]:
+            names.append(name)
+    return " → ".join(names)
+
+
+@asynccontextmanager
+async def open_mas() -> AsyncIterator[CompiledStateGraph]:
+    """Уся система: MCP-сервер, база стану й граф. Після блоку with сервер зупинено, базу закрито."""
     llm = make_llm()
     async with laptop_session() as session, AsyncSqliteSaver.from_conn_string(str(config.AGENT_STATE_PATH)) as saver:
         await saver.setup()  # таблиці: у новій базі їх ще немає
-        if not resume:
-            await saver.adelete_thread(thread_id)  # кожен прогін демо — з чистого аркуша
         laptop_tools = await load_mcp_tools(session)
         tools = [hold_back(tool) if tool.name == "disable_startup_item" else tool for tool in laptop_tools]
         tools.append(search_knowledge)
@@ -134,47 +147,79 @@ async def main(question: str, thread_id: str, resume: bool = False, crash: Crash
             "optimizer": make_optimizer(llm, tools, protected.as_string()),
             "general": make_general(llm),
         }
-        graph = build_graph(make_decide(llm), agents, make_finish(llm, session), saver)
+        yield build_graph(make_decide(llm), agents, make_finish(llm, session), saver)
 
-        print(f"ПИТАННЯ: {question}\n")
-        start = await graph_input(graph, thread_id, question)
-        if resume and start is not None:
-            print("Продовжувати нічого: перерваного питання в базі немає. Спершу запусти crash.")
-            return
-        if start is None:
-            saved = await graph.aget_state(thread(thread_id))
-            print(
-                f"Продовжую з бази. Наступний вузол: {saved.next[0]}, підсумків уже є: {len(saved.values['results'])}"
-            )
-        # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа.
-        # durability="sync": стан записано в базу до початку наступного вузла, тож обрив його не з'їсть.
-        async for _, chunk in graph.astream(
-            start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
-        ):
-            for update in chunk.values():
-                update = update or {}  # guard без зупинки нічого не змінює
-                for line in describe(update):
-                    print(line)
-                if crash:
-                    crash.check(update)
-        # зі стану, а не з потоку: там є і кроки, зроблені до краху
-        steps = (await graph.aget_state(thread(thread_id))).values["trajectory"]
-        if crash:
-            print("\nОбриву не сталося: оптимізатор не дійшов до наступного кроку плану. Запусти crash ще раз.")
 
-    save_trajectory([run_record(question, steps)], config.TRAJECTORY_PATH)
+async def ask(
+    graph: CompiledStateGraph, thread_id: str, question: str, resume: bool = False, crash: CrashAfterStep | None = None
+) -> list[dict]:
+    """Поставити одне питання, показати кожен крок і повернути траєкторію. resume — лише продовжити перерване."""
+    print(f"ПИТАННЯ: {question}\n")
+    if not resume:
+        await graph.checkpointer.adelete_thread(thread_id)  # кожен прогін демо — з чистого аркуша
+    start = await graph_input(graph, thread_id, question)
+    if resume and start is not None:
+        print("Продовжувати нічого: перерваного питання в базі немає. Спершу запусти crash.")
+        return []
+    if resume:
+        saved = await graph.aget_state(thread(thread_id))
+        print(f"Продовжую з бази. Наступний вузол: {saved.next[0]}, підсумків уже є: {len(saved.values['results'])}")
+
+    # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа.
+    # durability="sync": стан записано в базу до початку наступного вузла, тож обрив його не з'їсть.
+    async for _, chunk in graph.astream(
+        start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
+    ):
+        for update in chunk.values():
+            update = update or {}  # guard без зупинки нічого не змінює
+            for line in describe(update):
+                print(line)
+            if crash:
+                crash.check(update)
+    if crash:
+        print("\nОбриву не сталося: оптимізатор не дійшов до наступного кроку плану. Запусти crash ще раз.")
+    # зі стану, а не з потоку: там є і кроки, зроблені до краху
+    return (await graph.aget_state(thread(thread_id))).values["trajectory"]
+
+
+async def ask_one(thread_id: str, question: str, resume: bool = False, crash: CrashAfterStep | None = None) -> None:
+    """Одне питання: журнал у runs/, щоб не затерти trajectory.json повного демо."""
+    async with open_mas() as graph:
+        steps = await ask(graph, thread_id, question, resume, crash)
+    if not steps:
+        return
+    path = config.PROJECT_DIR / "runs" / f"{thread_id}.json"
+    path.parent.mkdir(exist_ok=True)
+    save_trajectory([run_record(question, steps)], path)
     print_tokens(steps)
+
+
+async def ask_all() -> None:
+    """Усі готові питання підряд: журнал у trajectory.json, наприкінці — хто на них працював."""
+    runs = {}
+    async with open_mas() as graph:
+        for name, question in QUESTIONS.items():
+            print(f"\n{'=' * 30} {name} {'=' * 30}")
+            runs[name] = await ask(graph, name, question)
+    save_trajectory([run_record(QUESTIONS[name], steps) for name, steps in runs.items()], config.TRAJECTORY_PATH)
+
+    print(f"\n{'питання':<16}{'кроків':>7}{'токенів':>9}  хто працював")
+    for name, steps in runs.items():
+        tokens = sum(row["input_tokens"] + row["output_tokens"] for row in tokens_by("agent_name", steps).values())
+        print(f"{name:<16}{len(steps):>7}{tokens:>9}  {route_of(steps)}")
 
 
 if __name__ == "__main__":
     # консоль Windows не завжди в UTF-8, а відповіді українською
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) != 2:
-        sys.exit(f"Вкажи одне питання: своє в лапках або готове ({', '.join(QUESTIONS)}, crash, resume)")
+        sys.exit(f"Вкажи одне питання: своє в лапках або готове (all, {', '.join(QUESTIONS)}, crash, resume)")
     match sys.argv[1]:
+        case "all":
+            asyncio.run(ask_all())
         case "crash":
-            asyncio.run(main(QUESTIONS["both"], "crash", crash=CrashAfterStep(1)))
+            asyncio.run(ask_one("crash", QUESTIONS["both"], crash=CrashAfterStep(1)))
         case "resume":
-            asyncio.run(main(QUESTIONS["both"], "crash", resume=True))
+            asyncio.run(ask_one("crash", QUESTIONS["both"], resume=True))
         case name:
-            asyncio.run(main(QUESTIONS.get(name, name), name if name in QUESTIONS else "own"))
+            asyncio.run(ask_one(name if name in QUESTIONS else "own", QUESTIONS.get(name, name)))
