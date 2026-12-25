@@ -10,6 +10,7 @@ from pydantic import ValidationError
 import config
 from mas_langgraph import (
     DIAGNOSTICIAN_TOOLS,
+    OPTIMIZER_TOOLS,
     RESEARCHER_TOOLS,
     MASState,
     RouteDecision,
@@ -17,12 +18,15 @@ from mas_langgraph import (
     build_graph,
     make_agent_node,
     make_diagnostician,
+    make_optimizer,
+    make_optimizer_node,
     make_researcher,
     make_supervisor,
     new_state,
     pick_tools,
     route,
 )
+from optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
@@ -359,3 +363,77 @@ class TestMakeResearcher:
     async def test_own_prompt(self):
         model, _ = await self.run(AIMessage("Можна"))
         assert "довідковий агент" in model.seen[0][0].text
+
+
+class TestMakeOptimizerNode:
+    async def run(self, state: MASState | None = None, **changes):
+        """Вузол із підробним підграфом, який повертає стан changes; запам'ятовує, з чим його запустили."""
+        self.started_with = []
+
+        async def work(inner: OptimizerState) -> dict:
+            self.started_with.append(inner)
+            return changes
+
+        builder = StateGraph(OptimizerState)
+        builder.add_node("work", work)
+        builder.add_edge(START, "work")
+        return await make_optimizer_node(builder.compile())(state or new_state("Вимкни зайве"))
+
+    async def test_summary_plan_and_step(self):
+        update = await self.run(plan=["глянути", "вимкнути"], current_step=1, step_results=["є Steam"])
+        assert update == {
+            "results": ["optimizer: 1. глянути → є Steam\nНе виконано:\n- вимкнути"],
+            "plan": ["глянути", "вимкнути"],
+            "current_step": 1,
+        }
+
+    async def test_empty_plan(self):
+        update = await self.run(plan=[])
+        assert update == {"results": [f"optimizer: {NO_PLAN}"], "plan": [], "current_step": 0}
+
+    async def test_gets_question_and_earlier_results(self):
+        state = new_state("Вимкни зайве") | {"results": ["diagnostician: з'явився Steam"]}
+        update = await self.run(state, plan=[])
+        assert self.started_with == [new_task(agent_task(state))]
+        assert update["results"][0] == "diagnostician: з'явився Steam"
+        assert state["results"] == ["diagnostician: з'явився Steam"]  # старий список не змінено
+
+
+class ScriptedOptimizerModel(ScriptedModel):
+    """Окремий сценарій для кожної схеми: планувальник і репланувальник — та сама модель з різними схемами."""
+
+    def __init__(self, *answers, plans: list[Plan], decisions: list[ReplanDecision]):
+        super().__init__(*answers)
+        self.by_schema = {Plan: ScriptedModel(*plans), ReplanDecision: ScriptedModel(*decisions)}
+
+    def with_structured_output(self, schema):
+        return self.by_schema[schema]
+
+
+class TestMakeOptimizer:
+    async def run(self):
+        """Один крок плану від початку до кінця; агентові дають усі інструменти системи."""
+        model = ScriptedOptimizerModel(
+            AIMessage("є Steam"),
+            plans=[Plan(goal="мета", steps=["глянути"])],
+            decisions=[ReplanDecision(reasoning="усе", action="finish")],
+        )
+        node = make_optimizer(
+            model, named_tools(*DIAGNOSTICIAN_TOOLS, *OPTIMIZER_TOOLS[1:]), "Захищено: SecurityHealth"
+        )
+        return model, await node(new_state("Вимкни зайве"))
+
+    async def test_result_is_signed(self):
+        _, update = await self.run()
+        assert update == {"results": ["optimizer: 1. глянути → є Steam"], "plan": ["глянути"], "current_step": 1}
+
+    async def test_only_own_tools(self):
+        model, _ = await self.run()
+        assert model.bound == list(OPTIMIZER_TOOLS)
+
+    async def test_planner_knows_tools_and_protected_items(self):
+        model, _ = await self.run()
+        for schema in (Plan, ReplanDecision):
+            prompt = model.by_schema[schema].seen[0][0].text
+            assert all(name in prompt for name in OPTIMIZER_TOOLS)
+            assert "Захищено: SecurityHealth" in prompt

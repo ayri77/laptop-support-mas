@@ -16,7 +16,24 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
-from prompts import DIAGNOSTICIAN_PROMPT, RESEARCHER_PROMPT
+from optimizer import (
+    Plan,
+    ReplanDecision,
+    build_optimizer,
+    make_executor,
+    make_planner,
+    make_replanner,
+    new_task,
+    optimizer_summary,
+)
+from prompts import (
+    DIAGNOSTICIAN_PROMPT,
+    EXECUTOR_PROMPT,
+    PLANNER_PROMPT,
+    REPLANNER_PROMPT,
+    RESEARCHER_PROMPT,
+    tools_menu,
+)
 from react_agent import build_react_agent, run_react_agent
 
 
@@ -102,6 +119,7 @@ Node = Callable[[MASState], Awaitable[dict]]
 # Кожен агент отримує лише свої інструменти: чого немає в списку, того він викликати не може.
 DIAGNOSTICIAN_TOOLS = ("get_inventory", "get_resource_metrics", "compare_snapshots")
 RESEARCHER_TOOLS = ("search_knowledge",)
+OPTIMIZER_TOOLS = ("get_inventory", "search_knowledge", "disable_startup_item")
 
 
 def pick_tools(tools: list[BaseTool], names: tuple[str, ...]) -> list[BaseTool]:
@@ -147,6 +165,38 @@ def make_researcher(llm: BaseChatModel, tools: list[BaseTool]) -> Node:
     """Довідковий агент: сам обирає, що шукати в базі знань, і за потреби шукає ще раз."""
     agent = build_react_agent(llm, pick_tools(tools, RESEARCHER_TOOLS), RESEARCHER_PROMPT)
     return make_agent_node("researcher", agent)
+
+
+def make_optimizer_node(optimizer: CompiledStateGraph) -> Node:
+    """Загорнути підграф оптимізатора у вузол великого графа."""
+
+    async def node(state: MASState) -> dict:
+        """Запустити підграф на завданні з agent_task; у спільний стан ідуть підсумок, план і номер кроку."""
+        final = await optimizer.ainvoke(new_task(agent_task(state)))
+        return {
+            "results": [*state["results"], f"optimizer: {optimizer_summary(final)}"],
+            "plan": final["plan"],
+            "current_step": final["current_step"],
+        }
+
+    return node
+
+
+def make_optimizer(llm: BaseChatModel, tools: list[BaseTool], protected: str) -> Node:
+    """Оптимізатор: Plan-and-Execute. protected — текст ресурсу laptop://protected-startup."""
+    own_tools = pick_tools(tools, OPTIMIZER_TOOLS)
+    now = f"{config.now():%Y-%m-%d %H:%M}"
+    menu = tools_menu(own_tools)
+    # with_structured_output: модель відповідає не текстом, а готовим об'єктом Plan чи ReplanDecision
+    planner = make_planner(
+        llm.with_structured_output(Plan), PLANNER_PROMPT.format(tools=menu, protected=protected, now=now)
+    )
+    executor = make_executor(build_react_agent(llm, own_tools, EXECUTOR_PROMPT.format(now=now)))
+    replanner = make_replanner(
+        llm.with_structured_output(ReplanDecision),
+        REPLANNER_PROMPT.format(tools=menu, protected=protected, now=now),
+    )
+    return make_optimizer_node(build_optimizer(planner, executor, replanner))
 
 
 # ============================== Граф ==============================

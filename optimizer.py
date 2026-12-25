@@ -53,6 +53,19 @@ class OptimizerState(TypedDict):
     finished: bool  # replanner вирішив, що роботу завершено
 
 
+def new_task(task: str) -> OptimizerState:
+    """Стан, з якого оптимізатор починає нове завдання."""
+    return {
+        "task": task,
+        "goal": "",
+        "plan": [],
+        "current_step": 0,
+        "step_results": [],
+        "replans": 0,
+        "finished": False,
+    }
+
+
 # ============================== planner ==============================
 
 
