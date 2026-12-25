@@ -8,11 +8,13 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
+from langchain_mcp_adapters.prompts import load_mcp_prompt
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
+from mcp import ClientSession
 from pydantic import BaseModel, Field
 
 import config
@@ -221,6 +223,23 @@ def make_optimizer(llm: BaseChatModel, tools: list[BaseTool], protected: str) ->
         REPLANNER_PROMPT.format(tools=menu, protected=protected, now=now),
     )
     return make_optimizer_node(build_optimizer(planner, executor, replanner))
+
+
+# ============================== Відповідь користувачеві ==============================
+
+
+def make_finish(llm: BaseChatModel, session: ClientSession) -> Node:
+    """Вузол finish: зводить підсумки агентів в одну відповідь за шаблоном laptop_report з MCP-сервера."""
+
+    async def finish(state: MASState) -> dict:
+        """Взяти шаблон, спитати модель, повернути відповідь і позначити питання завершеним."""
+        arguments = {"question": state["messages"][-1].text, "findings": "\n".join(state["results"])}
+        report_task = await load_mcp_prompt(session, "laptop_report", arguments=arguments)
+        answer = await llm.ainvoke(report_task)
+        # лише текст: блоки міркувань, які повертає Responses API, у розмові не потрібні
+        return {"messages": [AIMessage(answer.text)], "completed": True}
+
+    return finish
 
 
 # ============================== Граф ==============================

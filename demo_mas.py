@@ -1,7 +1,7 @@
 """Живий прогін MAS: хід роботи агентів і відповідь у консолі.
 
-Запуск: uv run python demo_mas.py optimizer. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
-Поки супервізора на моделі немає (крок 2.5), агента обирає аргумент запуску.
+Запуск: uv run python demo_mas.py both. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
+Аргумент — назва готового питання з QUESTIONS або власне питання в лапках.
 """
 
 import asyncio
@@ -16,23 +16,29 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from knowledge import search_knowledge
 from llm import make_llm
 from mas_langgraph import (
-    MASState,
-    RouteDecision,
     build_graph,
+    make_decide,
     make_diagnostician,
+    make_finish,
+    make_general,
     make_optimizer,
     make_researcher,
     new_state,
 )
 from mcp_client import laptop_session
 
-# агент → питання, на якому його показуємо
+# Готові питання. Назва — кого на ньому очікуємо побачити; обирає агента все одно супервізор.
 QUESTIONS = {
     "diagnostician": (
         "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. У чому причина?"
     ),
     "researcher": "Чи безпечно вимкнути в автозапуску Steam і OneDrive? Що після цього зміниться?",
     "optimizer": "Ноутбук довго завантажується. Вимкни в автозапуску зайве.",
+    "general": "Привіт! Що ти вмієш?",
+    "both": (
+        "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. "
+        "Знайди причину і вимкни в автозапуску зайве."
+    ),
 }
 
 
@@ -51,21 +57,6 @@ def hold_back(tool: BaseTool) -> BaseTool:
     return StructuredTool(name=tool.name, description=tool.description, args_schema=tool.args_schema, coroutine=refuse)
 
 
-def fixed_route(name: str):
-    """Тимчасове рішення супервізора: агент name, потім finish."""
-
-    async def decide(state: MASState) -> RouteDecision:
-        action = "finish" if state["step_count"] else name
-        return RouteDecision(action=action, reasoning="агента задано аргументом запуску")
-
-    return decide
-
-
-async def finish(state: MASState) -> dict:
-    """Тимчасова відповідь: підсумки агентів як є."""
-    return {"messages": [AIMessage("\n".join(state["results"]))], "completed": True}
-
-
 def describe(update: dict) -> list[str]:
     """Рядки для консолі про одне оновлення: вибір супервізора, план, виклики інструментів, відповідь."""
     lines = []
@@ -75,6 +66,8 @@ def describe(update: dict) -> list[str]:
         lines.extend(f"    {number}. {step}" for number, step in enumerate(update["plan"], start=1))
     if "step_results" in update:
         lines.append(f"  крок {update['current_step']} виконано")
+    if "results" in update:
+        lines.append(f"  підсумок {update['results'][-1]}")
     if update.get("current_agent"):
         lines.append(f"[supervisor] -> {update['current_agent']}")
     for message in update.get("messages", []):
@@ -90,9 +83,8 @@ def describe(update: dict) -> list[str]:
     return lines
 
 
-async def main(name: str) -> None:
-    """Поставити питання агентові name і показати кожен крок, також усередині агента."""
-    question = QUESTIONS[name]
+async def main(question: str) -> None:
+    """Поставити системі питання і показати кожен крок, також усередині агентів."""
     llm = make_llm()
     async with laptop_session() as session:
         laptop_tools = await load_mcp_tools(session)
@@ -104,8 +96,9 @@ async def main(name: str) -> None:
             "diagnostician": make_diagnostician(llm, tools, summary.as_string()),
             "researcher": make_researcher(llm, tools),
             "optimizer": make_optimizer(llm, tools, protected.as_string()),
+            "general": make_general(llm),
         }
-        graph = build_graph(fixed_route(name), agents, finish)
+        graph = build_graph(make_decide(llm), agents, make_finish(llm, session))
 
         print(f"ПИТАННЯ: {question}\n")
         usage = UsageMetadataCallbackHandler()  # рахує токени всіх викликів моделі, також у підграфах
@@ -122,6 +115,6 @@ async def main(name: str) -> None:
 if __name__ == "__main__":
     # консоль Windows не завжди в UTF-8, а відповіді українською
     sys.stdout.reconfigure(encoding="utf-8")
-    if len(sys.argv) != 2 or sys.argv[1] not in QUESTIONS:
-        sys.exit(f"Вкажи агента: {', '.join(QUESTIONS)}")
-    asyncio.run(main(sys.argv[1]))
+    if len(sys.argv) != 2:
+        sys.exit(f"Вкажи одне питання: своє в лапках або готове ({', '.join(QUESTIONS)})")
+    asyncio.run(main(QUESTIONS.get(sys.argv[1], sys.argv[1])))

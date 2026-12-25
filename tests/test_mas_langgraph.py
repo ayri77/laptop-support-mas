@@ -19,6 +19,7 @@ from mas_langgraph import (
     make_agent_node,
     make_decide,
     make_diagnostician,
+    make_finish,
     make_general,
     make_optimizer,
     make_optimizer_node,
@@ -28,6 +29,7 @@ from mas_langgraph import (
     pick_tools,
     route,
 )
+from mcp_server import laptop_report, mcp
 from optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
 from prompts import GENERAL_PROMPT, SUPERVISOR_PROMPT
 from react_agent import build_react_agent
@@ -471,3 +473,32 @@ class TestMakeGeneral:
         model, _ = await self.run()
         assert model.seen == [[SystemMessage(GENERAL_PROMPT), HumanMessage("Привіт")]]
         assert model.bound == []
+
+
+class TestMakeFinish:
+    async def run(self, results: list[str], answer: AIMessage | None = None):
+        """Шаблон віддає справжній MCP-сервер, але в цьому ж процесі: замість сесії — сам сервер."""
+        model = ScriptedModel(answer or AIMessage("Заважав Steam"))
+        return model, await make_finish(model, mcp)(new_state("Чому гальмує?") | {"results": results})
+
+    async def test_answer_and_completed(self):
+        _, update = await self.run(["diagnostician: з'явився Steam"])
+        assert set(update) == {"messages", "completed"}
+        assert update["completed"] is True
+        assert [message.text for message in update["messages"]] == ["Заважав Steam"]
+
+    async def test_model_gets_report_task(self):
+        # усі підсумки, по одному на рядок, у шаблоні laptop_report; style не передаємо, типово простий
+        model, _ = await self.run(["diagnostician: з'явився Steam", "optimizer: нічого не вимкнено"])
+        findings = "diagnostician: з'явився Steam\noptimizer: нічого не вимкнено"
+        assert model.seen == [[HumanMessage(laptop_report("Чому гальмує?", findings))]]
+
+    async def test_only_text_is_kept(self):
+        # Responses API повертає список блоків разом із міркуваннями: у розмові лишаємо сам текст
+        blocks = AIMessage([{"type": "reasoning", "summary": []}, {"type": "text", "text": "Заважав Steam"}])
+        _, update = await self.run(["diagnostician: з'явився Steam"], blocks)
+        assert update["messages"] == [AIMessage("Заважав Steam")]
+
+    async def test_without_results(self):
+        model, _ = await self.run([])
+        assert "Агенти не повернули результатів" in model.seen[0][0].text
