@@ -6,7 +6,20 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END
 from pydantic import ValidationError
 
-from optimizer import OptimizerState, Plan, after_planner, done_steps, make_executor, make_planner, step_task
+import config
+from optimizer import (
+    OptimizerState,
+    Plan,
+    ReplanDecision,
+    after_planner,
+    after_replanner,
+    done_steps,
+    make_executor,
+    make_planner,
+    make_replanner,
+    replan_task,
+    step_task,
+)
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
@@ -20,6 +33,7 @@ def start(**changes) -> OptimizerState:
         "current_step": 0,
         "step_results": [],
         "replans": 0,
+        "finished": False,
         **changes,
     }
 
@@ -92,3 +106,66 @@ class TestExecutor:
         # зупинений крок — теж результат: replanner має його побачити
         _, update = await self.run(calls(1), calls(1))
         assert update == {"step_results": [STOP_REASONS["loop"]], "current_step": 1}
+
+
+def decision(action: str, updated_steps: list[str] | None = None) -> ReplanDecision:
+    return ReplanDecision(reasoning="тому що", action=action, updated_steps=updated_steps)
+
+
+class TestReplanner:
+    async def run(self, *answers, **changes):
+        """Типово виконано перший крок PLAN; повертає модель і новий стан цілком."""
+        state = start(**{"plan": PLAN, "current_step": 1, "step_results": ["є Steam"], **changes})
+        model = ScriptedModel(*answers)
+        return model, state | await make_replanner(model, "Ти репланувальник")(state)
+
+    async def test_continue(self):
+        _, state = await self.run(decision("continue"))
+        assert (state["plan"], state["replans"], state["finished"]) == (PLAN, 0, False)
+
+    async def test_finish_keeps_plan(self):
+        # невиконані кроки лишаються в плані: підсумок покаже, чого не зробили
+        _, state = await self.run(decision("finish"))
+        assert (state["plan"], state["finished"]) == (PLAN, True)
+
+    async def test_continue_after_last_step_finishes(self):
+        _, state = await self.run(decision("continue"), current_step=3, step_results=["а", "б", "в"])
+        assert state["finished"] is True
+
+    async def test_replan_changes_only_rest(self):
+        _, state = await self.run(decision("replan", ["вимкнути Docker"]))
+        assert state["plan"] == ["глянути автозапуск", "вимкнути Docker"]
+        assert (state["current_step"], state["replans"], state["finished"]) == (1, 1, False)
+
+    async def test_replan_after_last_step_adds_work(self):
+        _, state = await self.run(decision("replan", ["ще крок"]), current_step=3, step_results=["а", "б", "в"])
+        assert (state["plan"], state["finished"]) == ([*PLAN, "ще крок"], False)
+
+    @pytest.mark.parametrize("steps", [None, []])
+    async def test_replan_without_steps_is_continue(self, steps):
+        _, state = await self.run(decision("replan", steps))
+        assert (state["plan"], state["replans"], state["finished"]) == (PLAN, 0, False)
+
+    async def test_replan_over_limit_is_continue(self):
+        _, state = await self.run(decision("replan", ["нове"]), replans=config.OPTIMIZER_MAX_REPLANS)
+        assert (state["plan"], state["finished"]) == (PLAN, False)
+        assert state["replans"] == config.OPTIMIZER_MAX_REPLANS
+
+    async def test_step_limit_finishes_without_model(self, monkeypatch):
+        monkeypatch.setattr(config, "OPTIMIZER_MAX_STEPS", 1)
+        model, state = await self.run(decision("continue"))
+        assert state["finished"] is True
+        assert model.seen == []
+
+    async def test_model_sees_prompt_and_progress(self):
+        model, _ = await self.run(decision("continue"))
+        task = replan_task(start(plan=PLAN, current_step=1, step_results=["є Steam"]))
+        assert model.seen == [[SystemMessage("Ти репланувальник"), HumanMessage(task)]]
+
+
+class TestAfterReplanner:
+    def test_finished_ends(self):
+        assert after_replanner(start(plan=PLAN, finished=True)) == END
+
+    def test_not_finished_continues(self):
+        assert after_replanner(start(plan=PLAN, finished=False)) == "executor"

@@ -3,7 +3,7 @@
 planner складає план, executor виконує один крок, replanner вирішує, що робити з рештою плану.
 """
 
-from typing import TypedDict
+from typing import Literal, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
@@ -11,6 +11,7 @@ from langgraph.graph import END
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
+import config
 from react_agent import run_react_agent
 
 
@@ -23,6 +24,22 @@ class Plan(BaseModel):
     )
 
 
+class ReplanDecision(BaseModel):
+    """Рішення після виконаного кроку: що робити з рештою плану."""
+
+    # reasoning перший: модель заповнює поля по порядку, тож рішення ухвалює вже після міркування
+    reasoning: str = Field(description="Чому обрано саме цю дію, коротко.")
+    action: Literal["continue", "replan", "finish"] = Field(
+        description="continue: виконувати наступний крок без змін; "
+        "replan: змінити кроки, що лишилися; "
+        "finish: мету досягнуто, решту кроків не виконувати"
+    )
+    updated_steps: list[str] | None = Field(
+        default=None,
+        description="Лише якщо action = replan: кроки, що лишилися, по порядку. Виконані кроки не повторюй.",
+    )
+
+
 class OptimizerState(TypedDict):
     """Внутрішній стан оптимізатора."""
 
@@ -32,6 +49,7 @@ class OptimizerState(TypedDict):
     current_step: int  # номер кроку, який виконувати наступним, з нуля
     step_results: list[str]  # результати виконаних кроків: step_results[i] — результат plan[i]
     replans: int  # скільки разів план уже змінювали
+    finished: bool  # replanner вирішив, що роботу завершено
 
 
 # ============================== planner ==============================
@@ -88,3 +106,45 @@ def make_executor(agent: CompiledStateGraph):
         }
 
     return executor
+
+
+# ============================== replanner ==============================
+
+
+def replan_task(state: OptimizerState) -> str:
+    """Завдання репланувальникові: мета, що вже зроблено і що лишилося в плані."""
+    rest = "\n".join(f"- {step}" for step in state["plan"][state["current_step"] :])
+    return (
+        f"Завдання користувача: {state['task']}\n\n"
+        f"Мета плану: {state['goal']}\n\n"
+        f"Уже виконано:\n{done_steps(state)}\n\n"
+        f"Лишилося в плані:\n{rest or 'нічого'}"
+    )
+
+
+def make_replanner(replanner_llm: Runnable, prompt: str):
+    """Створити вузол replanner. replanner_llm повертає ReplanDecision, prompt — заповнений системний промпт."""
+
+    async def replanner(state: OptimizerState) -> dict:
+        """Вирішити, що робити з рештою плану. Межі з config перевіряє код, а не модель."""
+        done = state["current_step"]  # скільки кроків виконано, він же номер наступного
+        if done >= config.OPTIMIZER_MAX_STEPS:
+            return {"finished": True}
+
+        decision = await replanner_llm.ainvoke([SystemMessage(prompt), HumanMessage(replan_task(state))])
+        if decision.action == "finish":
+            return {"finished": True}
+
+        can_replan = state["replans"] < config.OPTIMIZER_MAX_REPLANS
+        if decision.action == "replan" and decision.updated_steps and can_replan:
+            return {"plan": [*state["plan"][:done], *decision.updated_steps], "replans": state["replans"] + 1}
+
+        # continue, а також replan без кроків чи понад межу: йдемо далі за планом, поки в ньому є кроки
+        return {"finished": done >= len(state["plan"])}
+
+    return replanner
+
+
+def after_replanner(state: OptimizerState) -> str:
+    """Умовне ребро після replanner: END, коли роботу завершено, інакше "executor"."""
+    return END if state["finished"] else "executor"

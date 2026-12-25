@@ -46,7 +46,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 |---|---|---|---|
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
-| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3 ✅, 2.4: а) planner ✅, б) executor ✅, далі в) replanner |
+| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3 ✅, 2.4: а) planner ✅, б) executor ✅, в) replanner ✅, далі г) підграф |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ⏳ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
@@ -75,6 +75,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 2.6 | `trajectory_logger.py` з полем `agent_name` → `trajectory.json` | 4 |
 | 2.7 | Checkpointer: запуск → «крах» → відновлення з того самого `thread_id` | 5 |
 | 2.8 | Демо на 3+ запитах різного типу | 3 |
+| 2.9 | Схема всієї системи: графи, стани, хто що читає й пише (піде і в README) | — |
 
 ### Крок 3. Guardrails і HITL — 15 балів
 
@@ -210,3 +211,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 24.12 | 2.3 в) make_researcher | 5 |
 | 25.12 | 2.4 а) planner | 5 |
 | 25.12 | 2.4 б) executor | 10 |
+| 25.12 | 2.4 в) replanner | 20 |
