@@ -1,5 +1,6 @@
 """Підробки для тестів агентів: модель зі сценарієм відповідей і простий інструмент."""
 
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 
@@ -38,6 +39,16 @@ class SchemaModel(ScriptedModel):
 
     def with_structured_output(self, schema):
         return self.by_schema[schema]
+
+
+class EventModel(FakeMessagesListChatModel):
+    """Сценарій відповідей, як у ScriptedModel, але це справжня модель LangChain: про її виклики дізнається слухач.
+
+    Створювати так: EventModel(responses=[...]).
+    """
+
+    def bind_tools(self, tools, **kwargs):
+        return self
 
 
 def calls(*numbers) -> AIMessage:

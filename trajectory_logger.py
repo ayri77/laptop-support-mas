@@ -4,7 +4,19 @@
 всередині агентів, тож кроки записуємо одразу, коли модель або інструмент відповіли.
 """
 
+import time
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import datetime
+from uuid import UUID
+
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import LLMResult
+from langchain_core.tracers.context import register_configure_hook
+
+import config
 
 # ============================== Запис одного кроку ==============================
 
@@ -28,3 +40,88 @@ def tool_step(message: ToolMessage, args: dict) -> dict:
         "status": message.status,
         "output": message.text,
     }
+
+
+# ============================== Слухач: ловить усі виклики моделі й інструментів ==============================
+
+
+class StepRecorder(AsyncCallbackHandler):
+    """LangChain сам повідомляє йому про початок і кінець кожного виклику, також усередині підграфів."""
+
+    def __init__(self, agent_name: str):
+        self.agent_name = agent_name
+        self.steps: list[dict] = []
+        self._started: dict[UUID, dict] = {}  # виклики, які ще тривають
+
+    def _start(self, run_id: UUID, metadata: dict | None, **details) -> None:
+        # "optimizer:<id>|executor:<id>|model:<id>" → "optimizer/executor/model"
+        path = (metadata or {}).get("langgraph_checkpoint_ns", "")
+        node = "/".join(part.split(":")[0] for part in path.split("|"))
+        self._started[run_id] = {
+            "node": node,
+            "at": datetime.now(config.timezone),
+            "clock": time.monotonic(),
+            **details,
+        }
+
+    def _finish(self, run_id: UUID, step: dict) -> None:
+        call = self._started.pop(run_id)
+        self.steps.append(
+            {
+                "agent_name": self.agent_name,
+                "node": call["node"],
+                "timestamp": call["at"].isoformat(timespec="seconds"),
+                "duration_ms": round((time.monotonic() - call["clock"]) * 1000),
+                **step,
+            }
+        )
+
+    async def on_chat_model_start(self, serialized, messages, *, run_id, metadata=None, **kwargs) -> None:
+        self._start(run_id, metadata)
+
+    async def on_llm_end(self, response: LLMResult, *, run_id, **kwargs) -> None:
+        self._finish(run_id, model_step(response.generations[0][0].message))
+
+    async def on_llm_error(self, error, *, run_id, **kwargs) -> None:
+        self._finish(run_id, {"type": "model", "error": repr(error)})
+
+    async def on_tool_start(self, serialized, input_str, *, run_id, metadata=None, inputs=None, **kwargs) -> None:
+        self._start(run_id, metadata, tool=serialized["name"], args=inputs or {})
+
+    async def on_tool_end(self, output, *, run_id, **kwargs) -> None:
+        self._finish(run_id, tool_step(output, self._started[run_id]["args"]))
+
+    async def on_tool_error(self, error, *, run_id, **kwargs) -> None:
+        call = self._started[run_id]
+        self._finish(run_id, {"type": "tool", "tool": call["tool"], "args": call["args"], "error": repr(error)})
+
+
+# Поки тут стоїть слухач, LangChain додає його до кожного виклику моделі та інструментів.
+_recorder: ContextVar[StepRecorder | None] = ContextVar("step_recorder", default=None)
+register_configure_hook(_recorder, inheritable=True)
+
+
+@contextmanager
+def record_steps(agent_name: str) -> Iterator[list[dict]]:
+    """Записувати кроки агента, поки триває блок with. Віддає список, який поповнюється сам."""
+    recorder = StepRecorder(agent_name)
+    token = _recorder.set(recorder)
+    try:
+        yield recorder.steps
+    finally:
+        _recorder.reset(token)
+
+
+# ============================== Обгортка вузла ==============================
+
+
+def logged(agent_name: str, node: Callable[[dict], Awaitable[dict]]) -> Callable[[dict], Awaitable[dict]]:
+    """Той самий вузол, але із записом: до його оновлення стану додається trajectory."""
+
+    async def logged_node(state: dict) -> dict:
+        """Запустити node під record_steps і додати записані кроки до того, що він повернув."""
+        with record_steps(agent_name) as steps:
+            update = await node(state)
+        return {**update, "trajectory": steps}
+
+    return logged_node

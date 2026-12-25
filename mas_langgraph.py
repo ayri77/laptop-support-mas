@@ -39,6 +39,7 @@ from prompts import (
     tools_menu,
 )
 from react_agent import build_react_agent, run_react_agent
+from trajectory_logger import logged
 
 
 class MASState(TypedDict):
@@ -252,11 +253,11 @@ def build_graph(decide: Decide, agents: dict[str, Node], finish: Node):
     finish — вузол, який пише відповідь користувачеві.
     """
     builder = StateGraph(MASState)
-    builder.add_node("supervisor", make_supervisor(decide))
-    builder.add_node("finish", finish)
+    builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
+    builder.add_node("finish", logged("finish", finish))
     builder.add_edge(START, "supervisor")
     for name, agent in agents.items():
-        builder.add_node(name, agent)
+        builder.add_node(name, logged(name, agent))
         builder.add_edge(name, "supervisor")
     # Список можливих шляхів: без нього LangGraph вважає, що route може повести в будь-який вузол.
     builder.add_conditional_edges("supervisor", route, [*agents, "finish"])
