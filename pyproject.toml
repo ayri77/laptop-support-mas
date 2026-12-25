@@ -30,6 +30,8 @@ pythonpath = ["."]
 # test_mcp_server.py лежить у корені: це ім'я й місце задає завдання
 testpaths = ["tests", "test_mcp_server.py"]
 asyncio_mode = "auto"
+# pytest скидає фільтр із react_agent.py, тож повторюємо його тут
+filterwarnings = ["ignore:`durability` has no effect"]
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]

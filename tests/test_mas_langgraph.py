@@ -1,9 +1,12 @@
 """Специфікація каркаса MAS (крок 2.1). Без моделі й мережі."""
 
+import time
+
 import pytest
 from fakes import SchemaModel, ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
@@ -16,6 +19,7 @@ from mas_langgraph import (
     RouteDecision,
     agent_task,
     build_graph,
+    graph_input,
     make_agent_node,
     make_decide,
     make_diagnostician,
@@ -28,6 +32,7 @@ from mas_langgraph import (
     new_state,
     pick_tools,
     route,
+    thread,
 )
 from mcp_server import laptop_report, mcp
 from optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
@@ -502,3 +507,112 @@ class TestMakeFinish:
     async def test_without_results(self):
         model, _ = await self.run([])
         assert "Агенти не повернули результатів" in model.seen[0][0].text
+
+
+QUESTION = "Чому гальмує?"
+
+
+def breaking_graph(log: list[str], checkpointer=None, broken: bool = False):
+    """Маршрут diagnostician → optimizer → finish; broken — optimizer падає. log — хто працював."""
+
+    def agent(name: str):
+        async def node(state: MASState) -> dict:
+            log.append(name)
+            if broken and name == "optimizer":
+                raise RuntimeError("крах")
+            return {"results": [*state["results"], f"{name}: готово"]}
+
+        return node
+
+    async def decide(state: MASState) -> RouteDecision:
+        action = ("diagnostician", "optimizer", "finish")[state["step_count"]]
+        return RouteDecision(action=action, reasoning="тому що")
+
+    async def finish(state: MASState) -> dict:
+        log.append("finish")
+        return {"messages": [AIMessage("Відповідь")], "completed": True}
+
+    agents = {name: agent(name) for name in ("diagnostician", "optimizer")}
+    return build_graph(decide, agents, finish, checkpointer)
+
+
+async def crash(checkpointer) -> None:
+    """Запустити QUESTION у розмові "t1" і впасти на optimizer."""
+    with pytest.raises(RuntimeError):
+        await breaking_graph([], checkpointer, broken=True).ainvoke(new_state(QUESTION), thread("t1"))
+
+
+class TestCheckpointer:
+    async def test_state_is_saved(self):
+        saver = InMemorySaver()
+        await crash(saver)
+        saved = await breaking_graph([], saver).aget_state(thread("t1"))
+        assert saved.next == ("optimizer",)
+        assert saved.values["results"] == ["diagnostician: готово"]
+
+    async def test_works_without_checkpointer(self):
+        final = await breaking_graph([]).ainvoke(new_state(QUESTION))
+        assert final["completed"] is True
+
+
+class TestGraphInput:
+    async def test_new_thread(self):
+        graph = breaking_graph([], InMemorySaver())
+        assert (await graph_input(graph, "t1", QUESTION))["messages"][0].text == QUESTION
+
+    async def test_interrupted_question_continues(self):
+        saver = InMemorySaver()
+        await crash(saver)
+        assert await graph_input(breaking_graph([], saver), "t1", QUESTION) is None
+
+    async def test_other_question_starts_anew(self):
+        # перерване питання лишилося, але користувач питає вже про інше
+        saver = InMemorySaver()
+        await crash(saver)
+        state = await graph_input(breaking_graph([], saver), "t1", "Привіт")
+        assert state["messages"][0].text == "Привіт"
+
+    async def test_finished_question_starts_anew(self):
+        graph = breaking_graph([], InMemorySaver())
+        await graph.ainvoke(new_state(QUESTION), thread("t1"))
+        assert (await graph_input(graph, "t1", QUESTION))["messages"][0].text == QUESTION
+
+    async def test_other_thread_is_independent(self):
+        saver = InMemorySaver()
+        await crash(saver)
+        assert await graph_input(breaking_graph([], saver), "t2", QUESTION) is not None
+
+
+class TestResumeFromFile:
+    async def test_finished_agents_do_not_run_again(self, tmp_path):
+        """Базу закрито й відкрито знову, граф новий: спільним лишився тільки файл."""
+        path = str(tmp_path / "agent_state.db")
+        async with AsyncSqliteSaver.from_conn_string(path) as saver:
+            await crash(saver)
+
+        log = []
+        async with AsyncSqliteSaver.from_conn_string(path) as saver:
+            graph = breaking_graph(log, saver)
+            final = await graph.ainvoke(await graph_input(graph, "t1", QUESTION), thread("t1"))
+        assert log == ["optimizer", "finish"]
+        assert final["results"] == ["diagnostician: готово", "optimizer: готово"]
+        assert final["completed"] is True
+
+
+class TestResumeAgent:
+    async def test_pause_does_not_count_as_work(self, monkeypatch):
+        """Після обриву агент починає завдання заново, тож час перерви не входить у його тайм-аут."""
+        saver = InMemorySaver()
+        broken = ScriptedModel(calls(1))  # друга відповідь скінчилася: IndexError посеред циклу
+        agent = make_agent_node("diagnostician", build_react_agent(broken, [double], "промпт"))
+        builder = StateGraph(MASState).add_node("diagnostician", agent)
+        graph = builder.add_edge(START, "diagnostician").compile(checkpointer=saver)
+        with pytest.raises(IndexError):
+            await graph.ainvoke(new_state(QUESTION), thread("t1"))
+
+        later = time.monotonic() + config.AGENT_TIMEOUT_S + 1
+        monkeypatch.setattr(time, "monotonic", lambda: later)
+        broken.answers = [calls(1), calls(2), AIMessage("готово")]
+        # durability="sync" — так запускає граф demo_mas.py
+        final = await graph.ainvoke(None, thread("t1"), durability="sync")
+        assert final["results"] == ["diagnostician: готово"]

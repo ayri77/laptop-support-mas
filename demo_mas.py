@@ -2,28 +2,35 @@
 
 Запуск: uv run python demo_mas.py both. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
 Аргумент — назва готового питання з QUESTIONS або власне питання в лапках.
+
+Відновлення після краху — дві команди:
+    uv run python demo_mas.py crash    процес обриває сам себе посеред плану оптимізатора
+    uv run python demo_mas.py resume   новий процес продовжує те саме питання з agent_state.db
 """
 
 import asyncio
+import os
 import sys
 
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.resources import get_mcp_resource
 from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
 import config
 from knowledge import search_knowledge
 from llm import make_llm
 from mas_langgraph import (
     build_graph,
+    graph_input,
     make_decide,
     make_diagnostician,
     make_finish,
     make_general,
     make_optimizer,
     make_researcher,
-    new_state,
+    thread,
 )
 from mcp_client import laptop_session
 from trajectory_logger import run_record, save_trajectory, tokens_by
@@ -94,10 +101,28 @@ def print_tokens(steps: list[dict]) -> None:
     print(f"{'разом':<32}{totals[0]:>9}{totals[1]:>10}{totals[2]:>10}")
 
 
-async def main(question: str) -> None:
+class CrashAfterStep:
+    """Обриває процес, щойно виконавець почне наступний крок плану після number: як вимкнене живлення."""
+
+    def __init__(self, number: int):
+        self.number = number
+        self.step_done = False
+
+    def check(self, update: dict) -> None:
+        if self.step_done and "messages" in update:
+            print("\n*** КРАХ: процес обірвано ***", flush=True)
+            os._exit(1)  # без жодного прибирання: лишається тільки те, що вже в базі
+        if "step_results" in update and update["current_step"] == self.number:
+            self.step_done = True
+
+
+async def main(question: str, thread_id: str, resume: bool = False, crash: CrashAfterStep | None = None) -> None:
     """Поставити системі питання і показати кожен крок, також усередині агентів."""
     llm = make_llm()
-    async with laptop_session() as session:
+    async with laptop_session() as session, AsyncSqliteSaver.from_conn_string(str(config.AGENT_STATE_PATH)) as saver:
+        await saver.setup()  # таблиці: у новій базі їх ще немає
+        if not resume:
+            await saver.adelete_thread(thread_id)  # кожен прогін демо — з чистого аркуша
         laptop_tools = await load_mcp_tools(session)
         tools = [hold_back(tool) if tool.name == "disable_startup_item" else tool for tool in laptop_tools]
         tools.append(search_knowledge)
@@ -109,17 +134,33 @@ async def main(question: str) -> None:
             "optimizer": make_optimizer(llm, tools, protected.as_string()),
             "general": make_general(llm),
         }
-        graph = build_graph(make_decide(llm), agents, make_finish(llm, session))
+        graph = build_graph(make_decide(llm), agents, make_finish(llm, session), saver)
 
         print(f"ПИТАННЯ: {question}\n")
-        steps = []
-        # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа
-        async for _, chunk in graph.astream(new_state(question), stream_mode="updates", subgraphs=True):
+        start = await graph_input(graph, thread_id, question)
+        if resume and start is not None:
+            print("Продовжувати нічого: перерваного питання в базі немає. Спершу запусти crash.")
+            return
+        if start is None:
+            saved = await graph.aget_state(thread(thread_id))
+            print(
+                f"Продовжую з бази. Наступний вузол: {saved.next[0]}, підсумків уже є: {len(saved.values['results'])}"
+            )
+        # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа.
+        # durability="sync": стан записано в базу до початку наступного вузла, тож обрив його не з'їсть.
+        async for _, chunk in graph.astream(
+            start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
+        ):
             for update in chunk.values():
                 update = update or {}  # guard без зупинки нічого не змінює
-                steps.extend(update.get("trajectory", []))
                 for line in describe(update):
                     print(line)
+                if crash:
+                    crash.check(update)
+        # зі стану, а не з потоку: там є і кроки, зроблені до краху
+        steps = (await graph.aget_state(thread(thread_id))).values["trajectory"]
+        if crash:
+            print("\nОбриву не сталося: оптимізатор не дійшов до наступного кроку плану. Запусти crash ще раз.")
 
     save_trajectory([run_record(question, steps)], config.TRAJECTORY_PATH)
     print_tokens(steps)
@@ -129,5 +170,11 @@ if __name__ == "__main__":
     # консоль Windows не завжди в UTF-8, а відповіді українською
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) != 2:
-        sys.exit(f"Вкажи одне питання: своє в лапках або готове ({', '.join(QUESTIONS)})")
-    asyncio.run(main(QUESTIONS.get(sys.argv[1], sys.argv[1])))
+        sys.exit(f"Вкажи одне питання: своє в лапках або готове ({', '.join(QUESTIONS)}, crash, resume)")
+    match sys.argv[1]:
+        case "crash":
+            asyncio.run(main(QUESTIONS["both"], "crash", crash=CrashAfterStep(1)))
+        case "resume":
+            asyncio.run(main(QUESTIONS["both"], "crash", resume=True))
+        case name:
+            asyncio.run(main(QUESTIONS.get(name, name), name if name in QUESTIONS else "own"))

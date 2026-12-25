@@ -11,6 +11,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.prompts import load_mcp_prompt
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.graph.state import CompiledStateGraph
@@ -246,11 +247,14 @@ def make_finish(llm: BaseChatModel, session: ClientSession) -> Node:
 # ============================== Граф ==============================
 
 
-def build_graph(decide: Decide, agents: dict[str, Node], finish: Node):
+def build_graph(
+    decide: Decide, agents: dict[str, Node], finish: Node, checkpointer: BaseCheckpointSaver | None = None
+) -> CompiledStateGraph:
     """Зібрати граф-«зірку»: супервізор у центрі, кожен агент повертає керування йому.
 
     agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
     finish — вузол, який пише відповідь користувачеві.
+    checkpointer — куди зберігати стан після кожного вузла; None — не зберігати.
     """
     builder = StateGraph(MASState)
     builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
@@ -262,4 +266,21 @@ def build_graph(decide: Decide, agents: dict[str, Node], finish: Node):
     # Список можливих шляхів: без нього LangGraph вважає, що route може повести в будь-який вузол.
     builder.add_conditional_edges("supervisor", route, [*agents, "finish"])
     builder.add_edge("finish", END)
-    return builder.compile()
+    return builder.compile(checkpointer=checkpointer)
+
+
+# ============================== Розмови й відновлення ==============================
+
+
+def thread(thread_id: str) -> dict:
+    """Налаштування запуску: за цим ім'ям розмови LangGraph знаходить стан у базі."""
+    return {"configurable": {"thread_id": thread_id}}
+
+
+async def graph_input(graph: CompiledStateGraph, thread_id: str, question: str) -> MASState | None:
+    """Що передати графу: None — продовжити перерване питання, new_state — почати нове."""
+    saved = await graph.aget_state(thread(thread_id))
+    # next порожній, якщо питання вже завершено або розмови ще не було; тоді й messages може не бути
+    if saved.next and saved.values["messages"][-1].text == question:
+        return None
+    return new_state(question)

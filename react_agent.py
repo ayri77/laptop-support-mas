@@ -4,6 +4,7 @@
 """
 
 import time
+import warnings
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -13,6 +14,9 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
 from safety import STOP_REASONS, guard
+
+# LangGraph радить не вказувати durability у графі без бази, але без нього падає — див. run_react_agent.
+warnings.filterwarnings("ignore", message="`durability` has no effect")
 
 
 class ReactState(MessagesState):
@@ -48,7 +52,9 @@ def build_react_agent(llm: BaseChatModel, tools: list[BaseTool], system_prompt: 
     builder.add_edge("model", "guard")
     builder.add_conditional_edges("guard", after_guard, ["tools", END])
     builder.add_edge("tools", "model")
-    return builder.compile()
+    # Кроки всередині циклу в базу не пишемо: після обриву агент починає своє завдання заново. Інакше він
+    # продовжив би зі старим started_at, і після довгої перерви guard одразу зупинив би його через тайм-аут.
+    return builder.compile(checkpointer=False)
 
 
 async def run_react_agent(agent: CompiledStateGraph, task: str) -> str:
@@ -59,7 +65,9 @@ async def run_react_agent(agent: CompiledStateGraph, task: str) -> str:
             "steps": 0,
             "started_at": time.monotonic(),
             "stop_reason": None,
-        }
+        },
+        # без цього великий граф передав би сюди свій режим "sync", а LangGraph падає на ньому в графі без бази
+        durability="async",
     )
     if final["stop_reason"]:
         return STOP_REASONS[final["stop_reason"]]
