@@ -46,7 +46,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 |---|---|---|---|
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
-| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3 ✅, 2.4: а) planner ✅, б) executor ✅, в) replanner ✅, далі г) підграф |
+| 2 | MAS у LangGraph (Завд. 1) | 30 | 🔄 2.1 ✅, 2.2 ✅, 2.3 ✅, 2.4: а) planner ✅, б) executor ✅, в) replanner ✅, г) підграф ✅, далі д) вузол і живий запуск |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ⏳ |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
@@ -212,3 +212,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 25.12 | 2.4 а) planner | 5 |
 | 25.12 | 2.4 б) executor | 10 |
 | 25.12 | 2.4 в) replanner | 20 |
+| 25.12 | 2.4 г) підграф і підсумок | 10 |

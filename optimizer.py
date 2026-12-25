@@ -3,11 +3,12 @@
 planner складає план, executor виконує один крок, replanner вирішує, що робити з рештою плану.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Literal, TypedDict
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
-from langgraph.graph import END
+from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
@@ -148,3 +149,36 @@ def make_replanner(replanner_llm: Runnable, prompt: str):
 def after_replanner(state: OptimizerState) -> str:
     """Умовне ребро після replanner: END, коли роботу завершено, інакше "executor"."""
     return END if state["finished"] else "executor"
+
+
+# ============================== Підграф ==============================
+
+# Вузол оптимізатора: отримує OptimizerState, повертає лише змінені поля.
+OptimizerNode = Callable[[OptimizerState], Awaitable[dict]]
+
+NO_PLAN = "Плану немає: інструменти оптимізатора із цим завданням не допоможуть. Нічого не змінено."
+
+
+def build_optimizer(planner: OptimizerNode, executor: OptimizerNode, replanner: OptimizerNode) -> CompiledStateGraph:
+    """Зібрати підграф: planner → executor → replanner → знову executor або кінець."""
+    builder = StateGraph(OptimizerState)
+    builder.add_node("planner", planner)
+    builder.add_node("executor", executor)
+    builder.add_node("replanner", replanner)
+    builder.add_edge(START, "planner")
+    builder.add_conditional_edges("planner", after_planner, ["executor", END])
+    builder.add_edge("executor", "replanner")
+    builder.add_conditional_edges("replanner", after_replanner, ["executor", END])
+
+    return builder.compile()
+
+
+def optimizer_summary(state: OptimizerState) -> str:
+    """Підсумок для супервізора: що виконано і що лишилося невиконаним. Складає код, без моделі."""
+    if not state["plan"]:
+        return NO_PLAN
+    summary = done_steps(state)
+    rest = state["plan"][state["current_step"] :]
+    if rest:
+        summary += "\nНе виконано:\n" + "\n".join(f"- {step}" for step in rest)
+    return summary

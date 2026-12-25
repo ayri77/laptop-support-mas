@@ -8,15 +8,18 @@ from pydantic import ValidationError
 
 import config
 from optimizer import (
+    NO_PLAN,
     OptimizerState,
     Plan,
     ReplanDecision,
     after_planner,
     after_replanner,
+    build_optimizer,
     done_steps,
     make_executor,
     make_planner,
     make_replanner,
+    optimizer_summary,
     replan_task,
     step_task,
 )
@@ -169,3 +172,61 @@ class TestAfterReplanner:
 
     def test_not_finished_continues(self):
         assert after_replanner(start(plan=PLAN, finished=False)) == "executor"
+
+
+class TestBuildOptimizer:
+    def build(self, plan: list[str], results: list[str], decisions: list[ReplanDecision]):
+        """Підграф зі справжніми вузлами: сценарії для planner, ReAct-циклу і replanner."""
+        self.executor_llm = ScriptedModel(*[AIMessage(result) for result in results])
+        return build_optimizer(
+            make_planner(ScriptedModel(Plan(goal="мета", steps=plan)), "Ти планувальник"),
+            make_executor(build_react_agent(self.executor_llm, [double], "Ти виконавець")),
+            make_replanner(ScriptedModel(*decisions), "Ти репланувальник"),
+        )
+
+    async def test_runs_every_step(self):
+        graph = self.build(PLAN, ["є Steam", "безпечно", "вимкнено"], [decision("continue")] * 3)
+        final = await graph.ainvoke(start())
+        assert final["step_results"] == ["є Steam", "безпечно", "вимкнено"]
+        assert (final["current_step"], final["finished"]) == (3, True)
+
+    async def test_empty_plan_skips_executor(self):
+        final = await self.build([], [], []).ainvoke(start())
+        assert final["step_results"] == []
+        assert self.executor_llm.seen == []
+
+    async def test_finish_stops_early(self):
+        final = await self.build(PLAN, ["Steam немає"], [decision("finish")]).ainvoke(start())
+        assert final["step_results"] == ["Steam немає"]
+
+    async def test_replanned_step_is_executed(self):
+        decisions = [decision("replan", ["вимкнути Docker"]), decision("continue")]
+        final = await self.build(PLAN, ["є Docker", "вимкнено"], decisions).ainvoke(start())
+        assert final["plan"] == ["глянути автозапуск", "вимкнути Docker"]
+        assert final["step_results"] == ["є Docker", "вимкнено"]
+
+    def test_edges(self):
+        edges = {(edge.source, edge.target) for edge in self.build([], [], []).get_graph().edges}
+        assert edges == {
+            ("__start__", "planner"),
+            ("planner", "executor"),
+            ("planner", "__end__"),
+            ("executor", "replanner"),
+            ("replanner", "executor"),
+            ("replanner", "__end__"),
+        }
+
+
+class TestOptimizerSummary:
+    def test_no_plan(self):
+        assert optimizer_summary(start()) == NO_PLAN
+
+    def test_all_done(self):
+        state = start(plan=PLAN[:2], current_step=2, step_results=["є Steam", "безпечно"])
+        assert optimizer_summary(state) == "1. глянути автозапуск → є Steam\n2. перевірити Steam → безпечно"
+
+    def test_unfinished_steps_listed(self):
+        state = start(plan=PLAN, current_step=1, step_results=["є Steam"])
+        assert optimizer_summary(state) == (
+            "1. глянути автозапуск → є Steam\nНе виконано:\n- перевірити Steam\n- вимкнути Steam"
+        )
