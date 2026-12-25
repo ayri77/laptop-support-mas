@@ -8,7 +8,10 @@ from typing import TypedDict
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 from langgraph.graph import END
+from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
+
+from react_agent import run_react_agent
 
 
 class Plan(BaseModel):
@@ -50,3 +53,38 @@ def after_planner(state: OptimizerState) -> str:
     if state["plan"]:
         return "executor"
     return END
+
+
+# ============================== executor ==============================
+
+
+def done_steps(state: OptimizerState) -> str:
+    """Виконані кроки текстом, по рядку на крок: "1. крок → результат"."""
+    # zip зупиняється на коротшому списку: кроки без результату ще не виконано
+    done = zip(state["plan"], state["step_results"])
+    return "\n".join(f"{number}. {step} → {result}" for number, (step, result) in enumerate(done, start=1))
+
+
+def step_task(state: OptimizerState) -> str:
+    """Завдання виконавцеві: наступний крок плану і все, що потрібно, щоб його виконати."""
+    step = state["plan"][state["current_step"]]
+    return (
+        f"Завдання користувача: {state['task']}\n\n"
+        f"Мета плану: {state['goal']}\n\n"
+        f"Уже виконано:\n{done_steps(state) or 'ще нічого'}\n\n"
+        f"Виконай лише цей крок: {step}"
+    )
+
+
+def make_executor(agent: CompiledStateGraph):
+    """Створити вузол executor; agent — ReAct-цикл з інструментами оптимізатора."""
+
+    async def executor(state: OptimizerState) -> dict:
+        """Виконати один крок плану: записати результат і перейти до наступного номера."""
+        result = await run_react_agent(agent, step_task(state))
+        return {
+            "step_results": [*state["step_results"], result],
+            "current_step": state["current_step"] + 1,
+        }
+
+    return executor

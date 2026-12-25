@@ -3,14 +3,16 @@
 Агенти відрізняються лише інструментами й системним промптом.
 """
 
+import time
+
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 
-from safety import guard
+from safety import STOP_REASONS, guard
 
 
 class ReactState(MessagesState):
@@ -47,3 +49,18 @@ def build_react_agent(llm: BaseChatModel, tools: list[BaseTool], system_prompt: 
     builder.add_conditional_edges("guard", after_guard, ["tools", END])
     builder.add_edge("tools", "model")
     return builder.compile()
+
+
+async def run_react_agent(agent: CompiledStateGraph, task: str) -> str:
+    """Запустити цикл на завданні й повернути підсумок: відповідь моделі або причину зупинки від guard."""
+    final = await agent.ainvoke(
+        {
+            "messages": [HumanMessage(task)],
+            "steps": 0,
+            "started_at": time.monotonic(),
+            "stop_reason": None,
+        }
+    )
+    if final["stop_reason"]:
+        return STOP_REASONS[final["stop_reason"]]
+    return final["messages"][-1].text

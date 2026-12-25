@@ -4,7 +4,6 @@
 """
 
 import operator
-import time
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal, TypedDict
 
@@ -18,8 +17,7 @@ from pydantic import BaseModel, Field
 
 import config
 from prompts import DIAGNOSTICIAN_PROMPT, RESEARCHER_PROMPT
-from react_agent import build_react_agent
-from safety import STOP_REASONS
+from react_agent import build_react_agent, run_react_agent
 
 
 class MASState(TypedDict):
@@ -132,18 +130,7 @@ def make_agent_node(name: str, agent: CompiledStateGraph) -> Node:
 
     async def node(state: MASState) -> dict:
         """Запустити цикл на завданні з agent_task і дописати підсумок у results."""
-        final = await agent.ainvoke(
-            {
-                "messages": [HumanMessage(agent_task(state))],
-                "steps": 0,
-                "started_at": time.monotonic(),
-                "stop_reason": None,
-            }
-        )
-        if final["stop_reason"]:
-            summary = STOP_REASONS[final["stop_reason"]]
-        else:
-            summary = final["messages"][-1].text
+        summary = await run_react_agent(agent, agent_task(state))
         return {"results": [*state["results"], f"{name}: {summary}"]}
 
     return node

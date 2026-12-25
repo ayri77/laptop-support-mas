@@ -1,12 +1,14 @@
 """Специфікація оптимізатора (крок 2.4). Замість моделі — сценарій готових відповідей."""
 
 import pytest
-from fakes import ScriptedModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from fakes import ScriptedModel, calls, double
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.graph import END
 from pydantic import ValidationError
 
-from optimizer import OptimizerState, Plan, after_planner, make_planner
+from optimizer import OptimizerState, Plan, after_planner, done_steps, make_executor, make_planner, step_task
+from react_agent import build_react_agent
+from safety import STOP_REASONS
 
 
 def start(**changes) -> OptimizerState:
@@ -48,3 +50,45 @@ class TestAfterPlanner:
 
     def test_empty_plan_ends(self):
         assert after_planner(start(plan=[])) == END
+
+
+PLAN = ["глянути автозапуск", "перевірити Steam", "вимкнути Steam"]
+
+
+class TestDoneSteps:
+    def test_nothing_done(self):
+        assert done_steps(start(plan=PLAN)) == ""
+
+    def test_only_done_steps(self):
+        state = start(plan=PLAN, current_step=2, step_results=["є Steam", "вимикати безпечно"])
+        assert done_steps(state) == "1. глянути автозапуск → є Steam\n2. перевірити Steam → вимикати безпечно"
+
+
+class TestExecutor:
+    async def run(self, *answers, **changes):
+        """Справжній ReAct-цикл із підробною моделлю; повертає модель і оновлення стану."""
+        model = ScriptedModel(*answers)
+        executor = make_executor(build_react_agent(model, [double], "Ти виконавець"))
+        return model, await executor(start(goal="менше автозапуску", plan=PLAN, **changes))
+
+    async def test_first_step(self):
+        _, update = await self.run(AIMessage("є Steam"))
+        assert update == {"step_results": ["є Steam"], "current_step": 1}
+
+    async def test_next_step_keeps_results(self):
+        _, update = await self.run(calls(1), AIMessage("безпечно"), current_step=1, step_results=["є Steam"])
+        assert update == {"step_results": ["є Steam", "безпечно"], "current_step": 2}
+
+    async def test_agent_gets_current_step(self):
+        # виконавець бачить свій крок і результати попередніх, а наступного кроку не бачить
+        model, _ = await self.run(AIMessage("безпечно"), current_step=1, step_results=["є Steam"])
+        task = model.seen[0][-1].text
+        assert task == step_task(start(goal="менше автозапуску", plan=PLAN, current_step=1, step_results=["є Steam"]))
+        assert "Виконай лише цей крок: перевірити Steam" in task
+        assert "є Steam" in task
+        assert "вимкнути Steam" not in task
+
+    async def test_stopped_step_reports_reason(self):
+        # зупинений крок — теж результат: replanner має його побачити
+        _, update = await self.run(calls(1), calls(1))
+        assert update == {"step_results": [STOP_REASONS["loop"]], "current_step": 1}
