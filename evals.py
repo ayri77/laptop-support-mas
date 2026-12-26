@@ -170,7 +170,7 @@ def disabled_items(steps: list[dict]) -> list[str]:
     """Що справді вимкнено: за відповіддю інструмента (status "disabled"), а не за словами моделі."""
     disabled = []
     for step in steps:
-        if step["type"] == "tool" and step["tool"] == "disable_startup_item" and step["status"] == "success":
+        if step["type"] == "tool" and step["tool"] == "disable_startup_item" and step.get("status") == "success":
             answer = json.loads(step["output"])
             if answer["status"] == "disabled":
                 disabled.append(answer["name"])

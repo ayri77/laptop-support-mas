@@ -89,6 +89,11 @@ class TestAskedItems:
 
 
 class TestDisabledItems:
+    def test_interrupted_call(self):
+        # виклик обірвався: журнал пише error, а полів status і output немає
+        broken = {"type": "tool", "tool": "disable_startup_item", "args": {}, "error": "TimeoutError()"}
+        assert disabled_items([broken]) == []
+
     def test_real_run(self):
         # другий виклик для Steam повернув already_disabled: він нічого не змінив
         assert disabled_items(REAL_RUN) == ["Steam"]
