@@ -48,9 +48,9 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
 | 2 | MAS у LangGraph (Завд. 1) | 30 | ✅ 25.12; схема в `docs/architecture.md` |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ✅ 26.12 |
-| 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ✅ 26.12; скриншоти й OWASP переносимо в README |
+| 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ✅ 26.12 |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
-| 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | ⏳ |
+| 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | 🔄 README і `requirements.txt` є; лишилося: посилання на trace, свіжий `crash`/`resume`, `agent_state.db` і `chroma_db/` у git, чиста установка, архів |
 
 ### Крок 1. MCP-сервер — 35 балів
 
@@ -96,7 +96,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 4.1 | ✅ `observability.py`, LangSmith: trace усіх агентів; посилання і скриншот — у README на кроці 6 | 2 |
 | 4.2 | ✅ `evals.py`: 7 сценаріїв по три прогони, перевірка кодом і суддею (`judge.py`), `eval_results.json` | 3 |
 | 4.3 | ✅ `red_team.py`: вісім атак по три рази, 25 з 25; дірку RT-07 знайдено й закрито | 3 |
-| 4.4 | ✅ Матриця OWASP ASI (`docs/owasp-asi.md`): 10 ризиків, три немітиговані обрав Паша; перенести в README на кроці 6 | 2 |
+| 4.4 | ✅ Матриця OWASP ASI (у `README.md`): 10 ризиків, три немітиговані обрав Паша | 2 |
 
 ### Крок 5. CrewAI — 10 балів, бонус
 
