@@ -1,0 +1,117 @@
+"""Підтвердження людиною: пауза, три відповіді, черга з кількох дій. Без моделі й MCP-сервера."""
+
+import pytest
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
+
+from hitl import APPROVED, EDITED, REJECTED, make_approval_gate
+from mas_langgraph import MASState, new_state, thread
+from trajectory_logger import logged
+
+T1 = thread("t1")
+
+
+def action(name: str) -> dict:
+    """Запропонована дія в тому вигляді, в якому виклик інструмента приходить від моделі."""
+    args = {"name": name, "reason": "зайве"}
+    return {"name": "disable_startup_item", "args": args, "id": f"id-{name}", "type": "tool_call"}
+
+
+class TestApprovalGate:
+    @pytest.fixture
+    def disabled(self) -> list[str]:
+        """Що справді вимкнено."""
+        return []
+
+    @pytest.fixture
+    def graph(self, disabled):
+        """Граф з одного вузла: повторює його, поки в черзі є дії."""
+
+        @tool
+        async def disable_startup_item(name: str, reason: str) -> str:
+            """Вимкнути елемент автозапуску."""
+            disabled.append(name)
+            return f"{name} disabled, reason: {reason}"
+
+        builder = StateGraph(MASState)
+        builder.add_node("approval_gate", logged("approval_gate", make_approval_gate([disable_startup_item])))
+        builder.add_edge(START, "approval_gate")
+        builder.add_conditional_edges(
+            "approval_gate",
+            lambda state: "approval_gate" if state["pending_approval"] else END,
+            ["approval_gate", END],
+        )
+        return builder.compile(checkpointer=InMemorySaver())
+
+    async def start(self, graph, *names: str) -> dict:
+        """Дійти до першої паузи з такими діями в черзі."""
+        proposed = {"pending_approval": True, "pending_actions": [action(name) for name in names]}
+        return await graph.ainvoke({**new_state("Вимкни зайве"), "results": ["optimizer: план"], **proposed}, T1)
+
+    async def answer(self, graph, **decision) -> dict:
+        """Відповісти на паузу й працювати до наступної або до кінця."""
+        return await graph.ainvoke(Command(resume=decision), T1)
+
+    async def test_pause(self, graph, disabled):
+        state = await self.start(graph, "Steam")
+        [pause] = state["__interrupt__"]
+        assert (pause.value["tool"], pause.value["args"]["name"]) == ("disable_startup_item", "Steam")
+        assert disabled == []
+
+    async def test_approve(self, graph, disabled):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="approve")
+        assert disabled == ["Steam"]
+        assert state["results"][0] == "optimizer: план"
+        assert APPROVED in state["results"][1]
+        assert "Steam disabled" in state["results"][1]
+
+    async def test_reject(self, graph, disabled):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="reject", reason="граю щовечора")
+        assert disabled == []
+        assert REJECTED in state["results"][1]
+        assert "граю щовечора" in state["results"][1]
+
+    async def test_reject_without_reason(self, graph, disabled):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="reject")
+        assert disabled == []
+        assert REJECTED in state["results"][1]
+
+    async def test_edit(self, graph, disabled):
+        # людина змінила лише name, тож reason лишається від агента
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="edit", args={"name": "Docker Desktop"})
+        assert disabled == ["Docker Desktop"]
+        assert EDITED in state["results"][1]
+        assert "Docker Desktop disabled, reason: зайве" in state["results"][1]
+
+    @pytest.mark.parametrize("decision", [{"action": "aprove"}, {"action": ""}, {"comment": "так"}])
+    async def test_unclear_answer_is_not_consent(self, graph, disabled, decision):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, **decision)
+        assert disabled == []
+        assert REJECTED in state["results"][1]
+
+    async def test_queue_is_empty_after_answer(self, graph):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="approve")
+        assert state["pending_actions"] == []
+        assert state["pending_approval"] is False
+
+    async def test_each_action_is_asked_separately(self, graph, disabled):
+        await self.start(graph, "Steam", "Docker Desktop")
+        state = await self.answer(graph, action="reject")
+        assert state["__interrupt__"][0].value["args"]["name"] == "Docker Desktop"
+        state = await self.answer(graph, action="approve")
+        assert disabled == ["Docker Desktop"]
+        assert len(state["results"]) == 3  # план і по рядку на кожну дію
+
+    async def test_decision_is_in_trajectory(self, graph):
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="approve")
+        assert [step["type"] for step in state["trajectory"]] == ["approval", "tool"]
+        assert state["trajectory"][0]["decision"] == {"action": "approve"}

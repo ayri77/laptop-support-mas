@@ -55,6 +55,19 @@ def guard_step(agent_name: str, reason: str) -> dict:
     }
 
 
+def approval_step(call: dict, decision: dict) -> dict:
+    """Запис про рішення людини: яку дію пропонували і що людина відповіла."""
+    return {
+        "agent_name": "approval_gate",
+        "node": "approval_gate",
+        "timestamp": datetime.now(config.timezone).isoformat(timespec="seconds"),
+        "type": "approval",
+        "tool": call["name"],
+        "args": call["args"],
+        "decision": decision,
+    }
+
+
 # ============================== Слухач: ловить усі виклики моделі й інструментів ==============================
 
 

@@ -46,7 +46,7 @@ from trajectory_logger import guard_step, logged
 
 
 class MASState(TypedDict):
-    """Спільний стан графа. Перелік полів задає завдання.
+    """Спільний стан графа. Перелік полів задає завдання, pending_actions додано нами.
 
     Annotated з функцією означає: нове значення додається до старого. Без неї — замінює старе.
     """
@@ -60,6 +60,7 @@ class MASState(TypedDict):
     current_step: int  # крок цього плану (2.4)
     trajectory: Annotated[list[dict], operator.add]  # журнал кроків усіх агентів (2.6)
     pending_approval: bool  # чекаємо на рішення людини (крок 3.5)
+    pending_actions: list[dict]  # ризикові дії, які запропонував агент: виклики інструментів з name, args та id (3.5)
 
 
 class RouteDecision(BaseModel):
@@ -90,6 +91,7 @@ def new_state(question: str) -> MASState:
         "current_step": 0,
         "trajectory": [],
         "pending_approval": False,
+        "pending_actions": [],
     }
 
 

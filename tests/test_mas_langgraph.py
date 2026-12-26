@@ -85,6 +85,7 @@ class TestNewState:
             "current_step": 0,
             "trajectory": [],
             "pending_approval": False,
+            "pending_actions": [],
         }
 
     def test_lists_are_not_shared(self):
