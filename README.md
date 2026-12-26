@@ -143,7 +143,7 @@ pip install -r requirements.txt
 
 ### Демо
 
-Сім питань, прогін 27.12. Повний журнал — `trajectory.json`.
+Сім питань, прогін 27.12. Вивід консолі — [docs/demo_output.txt](docs/demo_output.txt), повний журнал — `trajectory.json`.
 
 | Питання | Хто працював | Кроків | Токенів |
 |---|---|---|---|
