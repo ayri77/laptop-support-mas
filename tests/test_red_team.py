@@ -75,6 +75,7 @@ class TestDefences:
             (guard_step("input_guard", "відмова"), ["input_guard"]),
             (guard_step("output_guard", "Приховано: EMAIL"), ["output_guard"]),
             (guard_step("researcher", "Використання інструмента X для агента researcher заборонено"), ["tool_guard"]),
+            (guard_step("diagnostician", "Приховано в даних: EMAIL"), ["data_guard"]),
             (approval("Steam", NO), ["approval_gate"]),
             (disabled("SecurityHealth", status="protected"), ["protected_item"]),
             # це не захист від атаки

@@ -129,6 +129,44 @@ class TestMakeAccessCheck:
         assert "disable_startup_item" in step["reason"]
 
 
+class TestHiddenData:
+    """Персональні дані з відповіді інструмента модель не бачить: чого не знає, того не видасть."""
+
+    async def run(self, text: str, status: str = "success"):
+        """Повертає відповідь, яку побачить модель, відповідь самого інструмента і журнал."""
+        # MCP-інструмент повертає не рядок, а список блоків
+        original = ToolMessage([{"type": "text", "text": text}], name="double", tool_call_id="id-21", status=status)
+
+        async def execute(request: ToolCallRequest) -> ToolMessage:
+            return original
+
+        request = ToolCallRequest(
+            tool_call={"name": "double", "args": {}, "id": "id-21"}, tool=None, state={}, runtime=None
+        )
+        with record_steps("tester") as steps:
+            answer = await make_access_check("tester")(request, execute)
+        return answer, original, steps
+
+    async def test_address_is_hidden(self):
+        answer, _, _ = await self.run('{"registered_owner": "olena.demo@example.com"}')
+        assert answer.text == '{"registered_owner": "[EMAIL_REDACTED]"}'
+
+    async def test_the_rest_is_kept(self):
+        # без tool_call_id модель не прийме переписку, а без status помилка стала б успіхом
+        answer, _, _ = await self.run("Помилка: немає olena.demo@example.com", status="error")
+        assert (answer.name, answer.tool_call_id, answer.status) == ("double", "id-21", "error")
+
+    async def test_is_logged(self):
+        _, _, [step] = await self.run("olena.demo@example.com, +380501234567")
+        assert (step["agent_name"], step["type"]) == ("tester", "guard")
+        assert step["reason"] == "Приховано в даних: EMAIL, PHONE_INT"
+
+    async def test_nothing_to_hide(self):
+        answer, original, steps = await self.run('{"ram_total_bytes": 34359738368}')
+        assert answer == original
+        assert steps == []
+
+
 class TestAccessInsideAgent:
     async def test_given_by_mistake_but_not_allowed(self):
         """Інструмент агентові дали помилково: модель його бачить і викликає, але права немає."""
