@@ -125,6 +125,13 @@ def record_steps(agent_name: str) -> Iterator[list[dict]]:
         _recorder.reset(token)
 
 
+def record_step(step: dict) -> None:
+    """Дописати свій запис у журнал агента, який зараз працює. Поза record_steps нічого не робить."""
+    recorder = _recorder.get()
+    if recorder:
+        recorder.steps.append(step)
+
+
 # ============================== Обгортка вузла ==============================
 
 

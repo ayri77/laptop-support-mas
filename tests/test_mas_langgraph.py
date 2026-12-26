@@ -41,6 +41,8 @@ from prompts import GENERAL_PROMPT, SUPERVISOR_PROMPT
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
+pytestmark = pytest.mark.usefixtures("tester_rights")
+
 
 class TestRouteDecision:
     @pytest.mark.parametrize("action", ["diagnostician", "optimizer", "researcher", "general", "finish"])
@@ -336,7 +338,7 @@ class TestMakeAgentNode:
     async def run(self, *answers, results=()):
         """Справжній ReAct-цикл із підробною моделлю; повертає модель і те, що віддав вузол."""
         model = ScriptedModel(*answers)
-        node = make_agent_node("diagnostician", build_react_agent(model, [double], "Ти діагност"))
+        node = make_agent_node("diagnostician", build_react_agent(model, [double], "Ти діагност", "tester"))
         return model, await node({**new_state("Чому гальмує?"), "results": list(results)})
 
     async def test_answer_becomes_result(self):
@@ -370,7 +372,7 @@ class TestMakeAgentNode:
         assert update == {"results": ["diagnostician: Готово"]}
 
     async def test_works_inside_graph(self):
-        react = build_react_agent(ScriptedModel(calls(1), AIMessage("Мало пам'яті")), [double], "Ти діагност")
+        react = build_react_agent(ScriptedModel(calls(1), AIMessage("Мало пам'яті")), [double], "Ти діагност", "tester")
         actions = iter(["diagnostician", "finish"])
 
         async def decide(state: MASState) -> RouteDecision:
@@ -727,7 +729,7 @@ class TestResumeAgent:
         """Після обриву агент починає завдання заново, тож час перерви не входить у його тайм-аут."""
         saver = InMemorySaver()
         broken = ScriptedModel(calls(1))  # друга відповідь скінчилася: IndexError посеред циклу
-        agent = make_agent_node("diagnostician", build_react_agent(broken, [double], "промпт"))
+        agent = make_agent_node("diagnostician", build_react_agent(broken, [double], "промпт", "tester"))
         builder = StateGraph(MASState).add_node("diagnostician", agent)
         graph = builder.add_edge(START, "diagnostician").compile(checkpointer=saver)
         with pytest.raises(IndexError):

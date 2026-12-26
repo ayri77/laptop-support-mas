@@ -37,7 +37,7 @@ flowchart TD
 | `step_count` | `supervisor` | `supervisor`: межа `MAX_AGENT_CALLS` |
 | `completed` | `output_guard`; `input_guard`, якщо відмовив | `after_input_guard`, демо |
 | `plan`, `current_step` | `optimizer`, копія зі свого стану | для перегляду; поля вимагає завдання |
-| `trajectory` | обгортка `logged` навколо кожного вузла; `input_guard` і `output_guard` — запис, коли спрацювали | `run_record` → `trajectory.json` |
+| `trajectory` | обгортка `logged` навколо кожного вузла; `input_guard`, `output_guard` і `check_access` — запис, коли спрацювали | `run_record` → `trajectory.json` |
 | `pending_approval` | — | з'явиться на кроці 3.5 |
 
 `messages` і `trajectory` доповнюються: нове значення додається до старого. Решта полів замінюється.
@@ -86,7 +86,8 @@ flowchart LR
 
 ## Інструменти агентів
 
-Права записано в одному місці: `TOOL_PERMISSIONS` у `guardrails.py`.
+Права записано в одному місці: `TOOL_PERMISSIONS` у `guardrails.py`. Діють вони двічі: `pick_tools` дає агентові лише його
+інструменти, а `check_access` (`react_agent.py`) перевіряє право перед кожним викликом усередині вузла `tools`.
 
 | Агент | Інструменти |
 |---|---|

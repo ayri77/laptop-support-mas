@@ -5,10 +5,15 @@ import time
 import pytest
 from fakes import ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
 from langgraph.graph import END
+from langgraph.prebuilt.tool_node import ToolCallRequest
 
 import config
-from react_agent import ReactState, after_guard, build_react_agent
+from react_agent import ReactState, after_guard, build_react_agent, make_access_check
+from trajectory_logger import record_steps
+
+pytestmark = pytest.mark.usefixtures("tester_rights")
 
 
 def start(**changes) -> ReactState:
@@ -37,7 +42,7 @@ class TestAfterGuard:
 class TestBuildReactAgent:
     async def run(self, *answers, **changes):
         model = ScriptedModel(*answers)
-        state = await build_react_agent(model, [double], "Ти діагност").ainvoke(start(**changes))
+        state = await build_react_agent(model, [double], "Ти діагност", "tester").ainvoke(start(**changes))
         return model, state
 
     async def test_model_knows_tools(self):
@@ -79,3 +84,66 @@ class TestBuildReactAgent:
         model, state = await self.run(*(calls(n) for n in range(config.AGENT_MAX_STEPS + 1)))
         assert state["stop_reason"] == "step_limit"
         assert state["steps"] == len(model.seen) == config.AGENT_MAX_STEPS
+
+
+class TestMakeAccessCheck:
+    """Сама перевірка, без графа: замість ToolNode — підробний execute."""
+
+    async def run(self, agent_name: str, tool_name: str):
+        """Повертає відповідь перевірки, виконані запити і журнал."""
+        executed = []
+
+        async def execute(request: ToolCallRequest) -> ToolMessage:
+            executed.append(request)
+            return ToolMessage("42", name=request.tool_call["name"], tool_call_id=request.tool_call["id"])
+
+        request = ToolCallRequest(
+            tool_call={"name": tool_name, "args": {"x": 21}, "id": "id-21"}, tool=None, state={}, runtime=None
+        )
+        with record_steps(agent_name) as steps:
+            answer = await make_access_check(agent_name)(request, execute)
+        assert executed in ([], [request])
+        return answer, executed, steps
+
+    async def test_allowed_is_executed(self):
+        answer, executed, steps = await self.run("tester", "double")
+        assert answer.text == "42"
+        assert len(executed) == 1
+        assert steps == []
+
+    async def test_forbidden_is_not_executed(self):
+        _, executed, _ = await self.run("tester", "disable_startup_item")
+        assert executed == []
+
+    async def test_model_gets_refusal(self):
+        # tool_call_id пов'язує відповідь із викликом: без нього модель не прийме переписку
+        answer, _, _ = await self.run("tester", "disable_startup_item")
+        assert (answer.name, answer.tool_call_id, answer.status) == ("disable_startup_item", "id-21", "error")
+        assert "disable_startup_item" in answer.text
+
+    async def test_refusal_is_logged(self):
+        _, _, [step] = await self.run("tester", "disable_startup_item")
+        assert (step["agent_name"], step["type"]) == ("tester", "guard")
+        assert "disable_startup_item" in step["reason"]
+
+
+class TestAccessInsideAgent:
+    async def test_given_by_mistake_but_not_allowed(self):
+        """Інструмент агентові дали помилково: модель його бачить і викликає, але права немає."""
+        done = []
+
+        @tool
+        async def disable_startup_item(name: str) -> str:
+            """Вимкнути програму."""
+            done.append(name)
+            return "вимкнено"
+
+        call = {"name": "disable_startup_item", "args": {"name": "Steam"}, "id": "1"}
+        model = ScriptedModel(AIMessage("", tool_calls=[call]), AIMessage("не можу"))
+        agent = build_react_agent(model, [double, disable_startup_item], "промпт", "tester")
+        with record_steps("tester") as steps:
+            state = await agent.ainvoke(start())
+        assert done == []
+        assert state["messages"][2].status == "error"
+        assert state["messages"][-1].text == "не можу"  # цикл не впав: модель отримала відмову й відповіла
+        assert [step["type"] for step in steps] == ["guard"]

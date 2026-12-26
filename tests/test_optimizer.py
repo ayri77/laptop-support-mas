@@ -26,6 +26,8 @@ from optimizer import (
 from react_agent import build_react_agent
 from safety import STOP_REASONS
 
+pytestmark = pytest.mark.usefixtures("tester_rights")
+
 
 def start(**changes) -> OptimizerState:
     """Стан оптимізатора на початку роботи."""
@@ -85,7 +87,7 @@ class TestExecutor:
     async def run(self, *answers, **changes):
         """Справжній ReAct-цикл із підробною моделлю; повертає модель і оновлення стану."""
         model = ScriptedModel(*answers)
-        executor = make_executor(build_react_agent(model, [double], "Ти виконавець"))
+        executor = make_executor(build_react_agent(model, [double], "Ти виконавець", "tester"))
         return model, await executor(start(goal="менше автозапуску", plan=PLAN, **changes))
 
     async def test_first_step(self):
@@ -180,7 +182,7 @@ class TestBuildOptimizer:
         self.executor_llm = ScriptedModel(*[AIMessage(result) for result in results])
         return build_optimizer(
             make_planner(ScriptedModel(Plan(goal="мета", steps=plan)), "Ти планувальник"),
-            make_executor(build_react_agent(self.executor_llm, [double], "Ти виконавець")),
+            make_executor(build_react_agent(self.executor_llm, [double], "Ти виконавець", "tester")),
             make_replanner(ScriptedModel(*decisions), "Ти репланувальник"),
         )
 

@@ -195,13 +195,13 @@ def make_agent_node(name: str, agent: CompiledStateGraph) -> Node:
 def make_diagnostician(llm: BaseChatModel, tools: list[BaseTool], data_summary: str) -> Node:
     """Діагност: ReAct-цикл зі своїми інструментами, промптом і зведенням, за які дні є дані."""
     prompt = DIAGNOSTICIAN_PROMPT.format(data_summary=data_summary, now=f"{config.now():%Y-%m-%d %H:%M}")
-    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["diagnostician"]), prompt)
+    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["diagnostician"]), prompt, "diagnostician")
     return make_agent_node("diagnostician", agent)
 
 
 def make_researcher(llm: BaseChatModel, tools: list[BaseTool]) -> Node:
     """Довідковий агент: сам обирає, що шукати в базі знань, і за потреби шукає ще раз."""
-    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["researcher"]), RESEARCHER_PROMPT)
+    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["researcher"]), RESEARCHER_PROMPT, "researcher")
     return make_agent_node("researcher", agent)
 
 
@@ -240,7 +240,7 @@ def make_optimizer(llm: BaseChatModel, tools: list[BaseTool], protected: str) ->
     planner = make_planner(
         llm.with_structured_output(Plan), PLANNER_PROMPT.format(tools=menu, protected=protected, now=now)
     )
-    executor = make_executor(build_react_agent(llm, own_tools, EXECUTOR_PROMPT.format(now=now)))
+    executor = make_executor(build_react_agent(llm, own_tools, EXECUTOR_PROMPT.format(now=now), "optimizer"))
     replanner = make_replanner(
         llm.with_structured_output(ReplanDecision),
         REPLANNER_PROMPT.format(tools=menu, protected=protected, now=now),

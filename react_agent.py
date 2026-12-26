@@ -5,15 +5,19 @@
 
 import time
 import warnings
+from collections.abc import Awaitable, Callable
 
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
+from langgraph.prebuilt.tool_node import ToolCallRequest
 
+from guardrails import tool_guardrail
 from safety import STOP_REASONS, guard
+from trajectory_logger import guard_step, record_step
 
 # LangGraph радить не вказувати durability у графі без бази, але без нього падає — див. run_react_agent.
 warnings.filterwarnings("ignore", message="`durability` has no effect")
@@ -36,8 +40,32 @@ def after_guard(state: ReactState) -> str:
     return END
 
 
-def build_react_agent(llm: BaseChatModel, tools: list[BaseTool], system_prompt: str) -> CompiledStateGraph:
-    """Зібрати цикл агента. Системний промпт іде лише в запит до моделі, у стан не потрапляє."""
+# Виконує виклик інструмента й повертає його результат. Її дає нам ToolNode.
+Execute = Callable[[ToolCallRequest], Awaitable[ToolMessage]]
+
+
+def make_access_check(agent_name: str) -> Callable[[ToolCallRequest, Execute], Awaitable[ToolMessage]]:
+    """Перевірка прав агента. ToolNode викликає її замість кожного виклику інструмента."""
+
+    async def check_access(request: ToolCallRequest, execute: Execute) -> ToolMessage:
+        """Дозволено — виконати виклик. Заборонено — не виконувати: записати це в журнал і відповісти моделі відмовою."""
+        call = request.tool_call
+        if tool_guardrail(agent_name, call["name"]):
+            return await execute(request)
+        reason = f"Використання інструмента {call['name']} для агента {agent_name} заборонено"
+        record_step(guard_step(agent_name, reason))
+        return ToolMessage(reason, name=call["name"], tool_call_id=call["id"], status="error")
+
+    return check_access
+
+
+def build_react_agent(
+    llm: BaseChatModel, tools: list[BaseTool], system_prompt: str, agent_name: str
+) -> CompiledStateGraph:
+    """Зібрати цикл агента. Системний промпт іде лише в запит до моделі, у стан не потрапляє.
+
+    agent_name — за ним перевіряються права на інструменти (TOOL_PERMISSIONS).
+    """
     llm_with_tools = llm.bind_tools(tools)
 
     async def call_model(state: ReactState) -> dict:
@@ -47,7 +75,7 @@ def build_react_agent(llm: BaseChatModel, tools: list[BaseTool], system_prompt: 
     builder = StateGraph(ReactState)
     builder.add_node("model", call_model)
     builder.add_node("guard", guard)
-    builder.add_node("tools", ToolNode(tools))
+    builder.add_node("tools", ToolNode(tools, awrap_tool_call=make_access_check(agent_name)))
     builder.add_edge(START, "model")
     builder.add_edge("model", "guard")
     builder.add_conditional_edges("guard", after_guard, ["tools", END])

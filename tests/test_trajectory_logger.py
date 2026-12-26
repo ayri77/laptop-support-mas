@@ -13,12 +13,15 @@ from trajectory_logger import (
     guard_step,
     logged,
     model_step,
+    record_step,
     record_steps,
     run_record,
     save_trajectory,
     tokens_by,
     tool_step,
 )
+
+pytestmark = pytest.mark.usefixtures("tester_rights")
 
 USAGE = {"input_tokens": 100, "output_tokens": 20, "total_tokens": 120}
 
@@ -81,7 +84,7 @@ class TestToolStep:
 
 def react_agent():
     """Справжній ReAct-цикл: модель викликає double, а потім відповідає."""
-    return build_react_agent(EventModel(responses=[calls(2), AIMessage("буде 4")]), [double], "промпт")
+    return build_react_agent(EventModel(responses=[calls(2), AIMessage("буде 4")]), [double], "промпт", "tester")
 
 
 class TestGuardStep:
@@ -129,6 +132,16 @@ class TestRecordSteps:
         with record_steps("diagnostician") as steps, pytest.raises(RuntimeError):
             await BrokenModel(responses=[]).ainvoke("питання")
         assert (steps[0]["type"], steps[0]["error"]) == ("model", 'RuntimeError("немає зв\'язку")')
+
+
+class TestRecordStep:
+    def test_added_to_current_agent(self):
+        with record_steps("diagnostician") as steps:
+            record_step({"type": "guard"})
+        assert steps == [{"type": "guard"}]
+
+    def test_nobody_is_working(self):
+        record_step({"type": "guard"})  # немає куди писати, але й помилки немає
 
 
 class TestLogged:
