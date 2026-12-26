@@ -1,6 +1,6 @@
 """Демонстрація до Завдання 3: агент LangGraph відповідає на питання через MCP-сервер ноутбука.
 
-Запуск: uv run python demo_mcp.py. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
+Запуск: uv run python -m scripts.demo_mcp. Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
 Вивід зберігається у docs/demo_mcp_output.txt.
 """
 
@@ -16,9 +16,9 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-import config
-from llm import make_llm
-from mcp_client import laptop_session
+from laptop_support import config
+from laptop_support.llm import make_llm
+from laptop_support.mcp_client import laptop_session
 
 OUTPUT_PATH = config.PROJECT_DIR / "docs" / "demo_mcp_output.txt"
 

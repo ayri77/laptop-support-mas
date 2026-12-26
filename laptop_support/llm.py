@@ -9,7 +9,7 @@ import os
 from dotenv import load_dotenv
 from langchain_openai import ChatOpenAI
 
-import config
+from laptop_support import config
 
 
 class ConfigError(Exception):

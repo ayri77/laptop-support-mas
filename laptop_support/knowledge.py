@@ -15,8 +15,8 @@ from langchain_core.tools import tool
 from openai import OpenAIError
 from pydantic import BaseModel, Field
 
-import config
-from llm import load_api_key
+from laptop_support import config
+from laptop_support.llm import load_api_key
 
 # ============================== Чанкінг ==============================
 

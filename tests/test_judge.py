@@ -4,8 +4,8 @@ import json
 
 from fakes import SchemaModel
 
-import config
-from judge import Verdict, agreement, check_judge, facts, make_judge
+from laptop_support import config
+from laptop_support.judge import Verdict, agreement, check_judge, facts, make_judge
 
 INVENTORY = {
     "type": "tool",

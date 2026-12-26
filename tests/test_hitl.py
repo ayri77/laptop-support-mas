@@ -17,9 +17,9 @@ from hitl import (
     propose,
     undecided,
 )
-from laptop_source import SnapshotSource
+from laptop_support.laptop_source import SnapshotSource
+from laptop_support.mcp_client import laptop_session
 from mas_langgraph import MASState, new_state, thread
-from mcp_client import laptop_session
 from trajectory_logger import logged
 
 T1 = thread("t1")

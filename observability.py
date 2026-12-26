@@ -13,9 +13,9 @@ from langchain_core.tracers.langchain import wait_for_all_tracers
 from langsmith import Client
 from langsmith.anonymizer import create_anonymizer
 
-import config
 from guardrails import output_guardrail
-from llm import ConfigError
+from laptop_support import config
+from laptop_support.llm import ConfigError
 
 
 def hide_personal_data(text: str) -> str:

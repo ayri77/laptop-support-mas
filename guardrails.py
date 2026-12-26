@@ -9,7 +9,7 @@ import time
 import unicodedata
 from collections import defaultdict, deque
 
-import config
+from laptop_support import config
 
 # ============================== Вхід: шаблони ==============================
 

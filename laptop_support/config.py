@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 # ============================== Шляхи ==============================
 
-PROJECT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = Path(__file__).resolve().parent.parent  # корінь проєкту, а не цей пакет
 ENV_PATH = PROJECT_DIR / ".env"
 CASE_DIR = PROJECT_DIR / "data" / "sample_case"
 METRICS_PATH = CASE_DIR / "metrics.json"

@@ -17,7 +17,7 @@ from langgraph.prebuilt.tool_node import ToolCallRequest
 
 from guardrails import RUSSIAN_TEXT, WRONG_LANGUAGE, output_guardrail, tool_guardrail
 from hitl import PROPOSED, RISKY_TOOLS, propose
-from safety import STOP_REASONS, guard
+from laptop_support.safety import STOP_REASONS, guard
 from trajectory_logger import guard_step, record_step
 
 # LangGraph радить не вказувати durability у графі без бази, але без нього падає — див. run_react_agent.

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from laptop_source import DataSourceError, SnapshotSource, _read_records
+from laptop_support.laptop_source import DataSourceError, SnapshotSource, _read_records
 
 
 @pytest.fixture

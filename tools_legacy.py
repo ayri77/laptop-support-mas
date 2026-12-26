@@ -10,9 +10,9 @@ from typing import Annotated, Any, get_args
 
 from pydantic import AfterValidator, BaseModel, Field, ValidationInfo, field_validator
 
-import config
-from config import ALL_INVENTORY, ALL_METRICS, INVENTORY_SECTIONS, METRIC_FIELDS, timezone
-from laptop_source import SnapshotSource
+from laptop_support import config
+from laptop_support.config import ALL_INVENTORY, ALL_METRICS, INVENTORY_SECTIONS, METRIC_FIELDS, timezone
+from laptop_support.laptop_source import SnapshotSource
 
 # ============================== Спільні перевірки параметрів ==============================
 

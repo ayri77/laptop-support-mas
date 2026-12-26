@@ -21,15 +21,14 @@ from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langgraph.graph.state import CompiledStateGraph
 
-import config
 import mcp_server
-import prompts
-from app import open_mas
 from evals import agents_used, asked_items, disabled_items, play, stability, tools_called
-from laptop_source import SnapshotSource
+from laptop_support import config, prompts
+from laptop_support.app import open_mas
+from laptop_support.laptop_source import SnapshotSource
+from laptop_support.react_agent import build_react_agent, run_react_agent
 from mas_langgraph import thread
 from observability import run_label, traced
-from react_agent import build_react_agent, run_react_agent
 from trajectory_logger import record_steps, run_record, save_trajectory, tokens_by
 
 

@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.outputs import LLMResult
 from langchain_core.tracers.context import register_configure_hook
 
-import config
+from laptop_support import config
 
 # ============================== Запис одного кроку ==============================
 

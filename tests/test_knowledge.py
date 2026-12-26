@@ -14,8 +14,8 @@ import openai
 import pytest
 from chromadb import Documents, EmbeddingFunction, Embeddings
 
-import config
-from llm import ConfigError
+from laptop_support import config
+from laptop_support.llm import ConfigError
 
 TITLE = "Заголовок"
 
@@ -53,7 +53,7 @@ class WordHashEmbedding(EmbeddingFunction):
 def kn():
     # модуль імпортуємо в тесті, а не на початку файлу: поки knowledge.py немає або він неповний,
     # падають лише ці тести, а не збирання всього набору
-    return importlib.import_module("knowledge")
+    return importlib.import_module("laptop_support.knowledge")
 
 
 @pytest.fixture

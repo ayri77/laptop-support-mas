@@ -4,7 +4,7 @@ import time
 
 from langchain_core.messages import AIMessage
 
-import config
+from laptop_support import config
 
 # Причини зупинки словами: їх бачать супервізор і користувач.
 STOP_REASONS = {

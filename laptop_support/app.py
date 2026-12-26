@@ -8,10 +8,11 @@ from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 
-import config
 from hitl import make_approval_gate
-from knowledge import search_knowledge
-from llm import make_llm
+from laptop_support import config
+from laptop_support.knowledge import search_knowledge
+from laptop_support.llm import make_llm
+from laptop_support.mcp_client import laptop_session
 from mas_langgraph import (
     build_graph,
     make_decide,
@@ -21,7 +22,6 @@ from mas_langgraph import (
     make_optimizer,
     make_researcher,
 )
-from mcp_client import laptop_session
 from observability import flush_tracing, setup_tracing
 
 

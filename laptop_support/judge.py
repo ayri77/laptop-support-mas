@@ -3,7 +3,7 @@
 Суддя теж модель і теж помиляється, тож спершу перевіряємо його самого на відповідях, які вже прочитала людина:
 data/judge_cases.json, 18 правдивих і 11 з неправдою (6 справжніх, 5 зіпсовано навмисно).
 
-Запуск перевірки: uv run python judge.py. Потрібен ключ OpenAI у .env.
+Запуск перевірки: uv run python -m laptop_support.judge. Потрібен ключ OpenAI у .env.
 """
 
 import asyncio
@@ -16,11 +16,11 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
-import config
-from laptop_source import SnapshotSource
-from llm import make_llm
+from laptop_support import config
+from laptop_support.laptop_source import SnapshotSource
+from laptop_support.llm import make_llm
+from laptop_support.prompts import JUDGE_PROMPT, JUDGE_TASK
 from observability import flush_tracing, setup_tracing
-from prompts import JUDGE_PROMPT, JUDGE_TASK
 from tools_legacy import data_summary
 from trajectory_logger import record_steps, tokens_by
 

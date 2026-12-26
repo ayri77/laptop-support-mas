@@ -13,9 +13,9 @@ from histories import (
     history_repeat_keys_order,
 )
 
-import config
-from react_agent import ReactState
-from safety import _find_repeat, _steps_exceeded, _timed_out, guard
+from laptop_support import config
+from laptop_support.react_agent import ReactState
+from laptop_support.safety import _find_repeat, _steps_exceeded, _timed_out, guard
 
 # ============================== _find_repeat ==============================
 

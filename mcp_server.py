@@ -10,9 +10,9 @@ from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, Field, ValidationError
 from pydantic.fields import FieldInfo
 
-import config
 import tools_legacy
-from laptop_source import DataSourceError, SnapshotSource
+from laptop_support import config
+from laptop_support.laptop_source import DataSourceError, SnapshotSource
 from tools_legacy import CompareInput, DisableStartupInput, InventoryInput, MetricsInput
 
 mcp = FastMCP(

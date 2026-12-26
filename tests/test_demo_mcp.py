@@ -3,7 +3,7 @@
 from fakes import ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from demo_mcp import build_agent
+from scripts.demo_mcp import build_agent
 
 
 class TestBuildAgent:

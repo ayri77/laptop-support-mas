@@ -19,9 +19,9 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-import config
-from laptop_source import SnapshotSource
-from mcp_client import laptop_session
+from laptop_support import config
+from laptop_support.laptop_source import SnapshotSource
+from laptop_support.mcp_client import laptop_session
 from trajectory_logger import approval_step, record_step
 
 RISKY_TOOLS = {"disable_startup_item"}  # змінюють систему, тож виконуються лише за згодою людини

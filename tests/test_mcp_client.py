@@ -8,8 +8,8 @@ from langchain_mcp_adapters.resources import get_mcp_resource
 from langchain_mcp_adapters.tools import load_mcp_tools
 
 import tools_legacy
-from laptop_source import SnapshotSource
-from mcp_client import laptop_session
+from laptop_support.laptop_source import SnapshotSource
+from laptop_support.mcp_client import laptop_session
 
 
 class TestLaptopSession:

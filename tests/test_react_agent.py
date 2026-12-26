@@ -9,10 +9,10 @@ from langchain_core.tools import tool
 from langgraph.graph import END
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
-import config
 from guardrails import WRONG_LANGUAGE
 from hitl import PROPOSED, collect_proposals
-from react_agent import ReactState, after_guard, build_react_agent, make_access_check
+from laptop_support import config
+from laptop_support.react_agent import ReactState, after_guard, build_react_agent, make_access_check
 from trajectory_logger import record_steps
 
 pytestmark = pytest.mark.usefixtures("tester_rights")

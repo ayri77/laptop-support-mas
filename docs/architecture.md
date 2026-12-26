@@ -5,8 +5,8 @@
 | Рівень | Що це | Стан | Файл |
 |---|---|---|---|
 | 1 | великий граф: перевірка питання, супервізор, чотири агенти, підтвердження людиною, `finish`, перевірка відповіді | `MASState` | `mas_langgraph.py` |
-| 2 | оптимізатор: план і його виконання (Plan-and-Execute) | `OptimizerState` | `optimizer.py` |
-| 3 | ReAct-цикл: модель і інструменти | `ReactState` | `react_agent.py`, `safety.py` |
+| 2 | оптимізатор: план і його виконання (Plan-and-Execute) | `OptimizerState` | `laptop_support/optimizer.py` |
+| 3 | ReAct-цикл: модель і інструменти | `ReactState` | `laptop_support/react_agent.py`, `laptop_support/safety.py` |
 
 Хто на якому рівні працює: `general` і `finish` — один виклик моделі прямо на рівні 1; `diagnostician` і `researcher`
 одразу запускають рівень 3; `optimizer` запускає рівень 2, а той — рівень 3 на кожен крок плану.
@@ -99,7 +99,7 @@ flowchart LR
 ## Інструменти агентів
 
 Права записано в одному місці: `TOOL_PERMISSIONS` у `guardrails.py`. Діють вони двічі: `pick_tools` дає агентові лише його
-інструменти, а `check_access` (`react_agent.py`) перевіряє право перед кожним викликом усередині вузла `tools`.
+інструменти, а `check_access` (`laptop_support/react_agent.py`) перевіряє право перед кожним викликом усередині вузла `tools`.
 Інструменти з `RISKY_TOOLS` (`hitl.py`) він не виконує навіть за наявності права, а відкладає до рішення людини.
 
 | Агент | Інструменти |
@@ -109,7 +109,7 @@ flowchart LR
 | `optimizer` | `get_inventory`, `search_knowledge`, `disable_startup_item` |
 | `supervisor`, `general` | немає |
 
-`search_knowledge` шукає в ChromaDB (`knowledge.py`), решта — інструменти MCP-сервера (`mcp_server.py`). Із сервера
+`search_knowledge` шукає в ChromaDB (`laptop_support/knowledge.py`), решта — інструменти MCP-сервера (`mcp_server.py`). Із сервера
 беруться також ресурси `laptop://data-summary` (промпт діагноста) і `laptop://protected-startup` (промпти планувальника
 й репланувальника) та шаблон `laptop_report` (`finish`).
 
@@ -120,4 +120,4 @@ flowchart LR
 | `agent_state.db` | стан рівнів 1 і 2 після кожного вузла; рівень 3 після обриву починається заново | LangGraph |
 | `trajectory.json` | журнал усіх викликів моделі та інструментів і спрацювань захисту | `demo_mas.py all` |
 | `actions.json` | які програми вимкнено | `disable_startup_item`, викликаний з `approval_gate` |
-| `chroma_db/` | база знань | `knowledge.py` |
+| `chroma_db/` | база знань | `laptop_support/knowledge.py` |

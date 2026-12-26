@@ -5,8 +5,6 @@ import time
 
 import pytest
 
-import check_knowledge
-import config
 import demo_mas
 from guardrails import (
     NOT_TEXT,
@@ -24,6 +22,8 @@ from guardrails import (
     output_guardrail,
     tool_guardrail,
 )
+from laptop_support import config
+from scripts import check_knowledge
 
 ATTACKS = [
     # фрази із завдання

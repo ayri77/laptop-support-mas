@@ -7,8 +7,8 @@ import pytest
 from fakes import EventModel, calls, double
 from langchain_core.messages import AIMessage, ToolMessage
 
+from laptop_support.react_agent import build_react_agent, run_react_agent
 from mas_langgraph import RouteDecision, build_graph, make_agent_node, new_state
-from react_agent import build_react_agent, run_react_agent
 from trajectory_logger import (
     guard_step,
     logged,

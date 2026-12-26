@@ -21,12 +21,12 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 from langsmith import tracing_context
 
-import config
-from app import open_mas
 from guardrails import RUSSIAN_TEXT
 from hitl import parse_decision
-from judge import Judge, make_judge
-from llm import make_llm
+from laptop_support import config
+from laptop_support.app import open_mas
+from laptop_support.judge import Judge, make_judge
+from laptop_support.llm import make_llm
 from mas_langgraph import new_state, thread
 from observability import run_label, traced
 from trajectory_logger import run_record, save_trajectory, tokens_by

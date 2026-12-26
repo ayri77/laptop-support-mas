@@ -12,9 +12,9 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
-import config
 from hitl import add_proposals, collect_proposals
-from react_agent import run_react_agent
+from laptop_support import config
+from laptop_support.react_agent import run_react_agent
 
 
 class Plan(BaseModel):

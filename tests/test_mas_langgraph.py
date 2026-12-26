@@ -12,9 +12,13 @@ from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import ValidationError
 
-import config
 from guardrails import SUSPICIOUS, TOO_LONG, TOO_OFTEN, RateLimiter
 from hitl import make_approval_gate
+from laptop_support import config
+from laptop_support.optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
+from laptop_support.prompts import GENERAL_PROMPT, SUPERVISOR_PROMPT
+from laptop_support.react_agent import build_react_agent
+from laptop_support.safety import STOP_REASONS
 from mas_langgraph import (
     MASState,
     RouteDecision,
@@ -40,10 +44,6 @@ from mas_langgraph import (
     thread,
 )
 from mcp_server import laptop_report, mcp
-from optimizer import NO_PLAN, OptimizerState, Plan, ReplanDecision, new_task
-from prompts import GENERAL_PROMPT, SUPERVISOR_PROMPT
-from react_agent import build_react_agent
-from safety import STOP_REASONS
 
 pytestmark = pytest.mark.usefixtures("tester_rights")
 

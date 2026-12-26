@@ -1,13 +1,13 @@
 """Жива перевірка пошуку: десять контрольних запитів із ДЗ №2, іншими словами, ніж у документах.
 
-Запуск: uv run python check_knowledge.py. Потрібен ключ OpenAI у .env: ембединги справжні.
+Запуск: uv run python -m scripts.check_knowledge. Потрібен ключ OpenAI у .env: ембединги справжні.
 У ДЗ №2 з локальною bge-m3 було 7 із 10 у топ-1 і 9 із 10 у топ-3. Вивід — у docs/knowledge_search_output.txt.
 """
 
 import sys
 
-import config
-from knowledge import get_collection, search
+from laptop_support import config
+from laptop_support.knowledge import get_collection, search
 
 OUTPUT_PATH = config.PROJECT_DIR / "docs" / "knowledge_search_output.txt"
 

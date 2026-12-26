@@ -19,10 +19,10 @@ from langgraph.graph.state import CompiledStateGraph
 from mcp import ClientSession
 from pydantic import BaseModel, Field
 
-import config
 from guardrails import TOOL_PERMISSIONS, RateLimiter, clean_text, input_guardrail, output_guardrail
 from hitl import undecided
-from optimizer import (
+from laptop_support import config
+from laptop_support.optimizer import (
     Plan,
     ReplanDecision,
     build_optimizer,
@@ -32,7 +32,7 @@ from optimizer import (
     new_task,
     optimizer_summary,
 )
-from prompts import (
+from laptop_support.prompts import (
     DIAGNOSTICIAN_PROMPT,
     EXECUTOR_PROMPT,
     GENERAL_PROMPT,
@@ -42,7 +42,7 @@ from prompts import (
     SUPERVISOR_PROMPT,
     tools_menu,
 )
-from react_agent import build_react_agent, run_react_agent
+from laptop_support.react_agent import build_react_agent, run_react_agent
 from trajectory_logger import guard_step, logged
 
 

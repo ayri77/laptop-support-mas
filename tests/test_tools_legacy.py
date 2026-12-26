@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 import pytest
 from pydantic import ValidationError
 
-import config
-from laptop_source import SnapshotSource
+from laptop_support import config
+from laptop_support.laptop_source import SnapshotSource
 from tools_legacy import (
     CompareInput,
     InventoryInput,

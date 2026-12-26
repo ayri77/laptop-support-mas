@@ -10,9 +10,9 @@ from langchain_core.messages import AIMessage
 from langgraph.graph import START, StateGraph
 from langsmith.utils import tracing_is_enabled
 
-import config
 import observability
-from llm import ConfigError
+from laptop_support import config
+from laptop_support.llm import ConfigError
 from mas_langgraph import MASState, new_state, thread
 from observability import flush_tracing, hide_personal_data, run_label, setup_tracing, traced
 

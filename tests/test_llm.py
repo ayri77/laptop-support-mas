@@ -2,8 +2,8 @@
 
 import pytest
 
-import config
-from llm import ConfigError, make_llm
+from laptop_support import config
+from laptop_support.llm import ConfigError, make_llm
 
 
 class TestMakeLlm:

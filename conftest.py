@@ -2,9 +2,9 @@
 
 import pytest
 
-import config
 import mcp_server
-from laptop_source import SnapshotSource
+from laptop_support import config
+from laptop_support.laptop_source import SnapshotSource
 
 
 @pytest.fixture(autouse=True)

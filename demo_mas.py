@@ -20,9 +20,9 @@ from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
-import config
-from app import open_mas
 from hitl import parse_decision
+from laptop_support import config
+from laptop_support.app import open_mas
 from mas_langgraph import graph_input, new_state, thread
 from observability import run_label, traced
 from trajectory_logger import run_record, save_trajectory, tokens_by

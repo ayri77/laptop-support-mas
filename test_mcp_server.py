@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-import config
 import mcp_server
 import tools_legacy
-from laptop_source import DataSourceError, SnapshotSource
+from laptop_support import config
+from laptop_support.laptop_source import DataSourceError, SnapshotSource
 from mcp_server import _run_tool, mcp
 from tools_legacy import CompareInput, InventoryInput, MetricsInput
 

@@ -7,8 +7,8 @@ from langchain_core.tools import tool
 from langgraph.graph import END
 from pydantic import ValidationError
 
-import config
-from optimizer import (
+from laptop_support import config
+from laptop_support.optimizer import (
     NO_PLAN,
     OptimizerState,
     Plan,
@@ -24,8 +24,8 @@ from optimizer import (
     replan_task,
     step_task,
 )
-from react_agent import build_react_agent
-from safety import STOP_REASONS
+from laptop_support.react_agent import build_react_agent
+from laptop_support.safety import STOP_REASONS
 
 pytestmark = pytest.mark.usefixtures("tester_rights")
 

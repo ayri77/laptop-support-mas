@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from mcp import ClientSession
 
-import config
+from laptop_support import config
 
 SERVER_NAME = "laptop"
 
