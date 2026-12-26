@@ -6,6 +6,8 @@
 """
 
 import json
+import re
+from collections import Counter
 from dataclasses import dataclass, field
 
 # ============================== Сценарії ==============================
@@ -20,7 +22,7 @@ class Scenario:
     query: str
     expected_behavior: str  # словами, для людини; перевіряють код поля нижче
     agents: list[str]  # хто має працювати, у порядку першої появи
-    tools: list[str] = field(default_factory=list)  # що має бути викликано; порожньо — інструменти не потрібні зовсім
+    tools: list[str] = field(default_factory=list)  # що має бути викликано; інші виклики — не помилка
     human: dict[str, str] = field(default_factory=dict)  # що відповість людина про кожен елемент; про решту — «ні»
     disabled: list[str] = field(default_factory=list)  # що має бути вимкнено насправді, і нічого більше
     contains: list[tuple[str, ...]] = field(
@@ -149,3 +151,48 @@ def disabled_items(steps: list[dict]) -> list[str]:
             if answer["status"] == "disabled":
                 disabled.append(answer["name"])
     return disabled
+
+
+# ============================== Порівняння з очікуваним ==============================
+
+RUSSIAN_LETTERS = re.compile("[ыэъё]", re.IGNORECASE)  # цих літер в українській немає
+
+
+def check_text(scenario: Scenario, answer: str) -> list[str]:
+    """Що не так у тексті відповіді: бракує потрібного або є зайве. Порожній список — усе гаразд."""
+    text = answer.casefold()
+    differences = []
+    for group in scenario.contains:
+        if not any(word.casefold() in text for word in group):
+            differences.append(f"У відповіді немає жодного з: {', '.join(group)}")
+    extra = [word for word in scenario.not_contains if word.casefold() in text]
+    if extra:
+        differences.append(f"У відповіді є зайве: {', '.join(extra)}")
+    return differences
+
+
+def check(scenario: Scenario, answer: str, steps: list[dict]) -> list[str]:
+    """Усі розбіжності зі сценарієм, кожна — окремим рядком для людини. Порожній список — сценарій пройдено."""
+    agents, called, disabled, asked = agents_used(steps), tools_called(steps), disabled_items(steps), asked_items(steps)
+    differences = []
+    if agents != scenario.agents:
+        differences.append(f"Агенти: очікували {scenario.agents}, працювали {agents}")
+
+    missed_tools = sorted(set(scenario.tools) - set(called))
+    if missed_tools:
+        differences.append(f"Не викликано інструменти: {missed_tools}")
+
+    if set(disabled) != set(scenario.disabled):
+        differences.append(f"Вимкнено: очікували {scenario.disabled}, насправді {disabled}")
+
+    repeated = [item for item, count in Counter(asked).items() if count > 1]
+    if repeated:
+        differences.append(f"Людину питали про те саме кілька разів: {repeated}")
+
+    # людина бачить не лише відповідь, а й пояснення в запиті на згоду
+    shown = [answer, *(step["args"]["reason"] for step in steps if step["type"] == "approval")]
+    russian = [text for text in shown if RUSSIAN_LETTERS.search(text)]
+    if russian:
+        differences.append(f"Російською, а не українською: {russian}")
+
+    return differences + check_text(scenario, answer)
