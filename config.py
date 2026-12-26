@@ -75,6 +75,12 @@ LLM_REASONING_EFFORT = "low"
 LLM_TIMEOUT_S = 60  # на один запит
 LLM_MAX_RETRIES = 2
 
+# Суддя в evals: сильніша модель, ніж в агентів, інакше вона перевіряла б сама себе
+JUDGE_MODEL = "gpt-6-sol"
+JUDGE_REASONING_EFFORT = "medium"
+JUDGE_PARALLEL = 4  # скільки відповідей судить одночасно
+JUDGE_CASES_PATH = PROJECT_DIR / "data" / "judge_cases.json"  # відповіді, які вже прочитала людина
+
 
 # ============================== Спостереження ==============================
 

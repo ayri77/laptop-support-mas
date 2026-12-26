@@ -33,6 +33,12 @@ class TestMakeLlm:
         self.write_env("OPENAI_API_KEY=test-key\n" + line)
         assert make_llm().model_name == config.LLM_MODEL == "gpt-6-luna"
 
+    def test_judge_has_its_own_model(self):
+        # OPENAI_MODEL у .env — про агентів: суддю він не змінює
+        self.write_env("OPENAI_API_KEY=test-key\nOPENAI_MODEL=gpt-5.4-mini\n")
+        llm = make_llm("gpt-6-sol", "medium")
+        assert (llm.model_name, llm.reasoning_effort) == ("gpt-6-sol", "medium")
+
     @pytest.mark.parametrize("text", ["", "OPENAI_API_KEY=\n"])
     def test_no_key(self, text):
         self.write_env(text)

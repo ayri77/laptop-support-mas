@@ -1,4 +1,4 @@
-"""Модель для всіх агентів: одна функція, щоб налаштування були однакові.
+"""Модель для агентів і судді: одна функція, щоб налаштування були однакові.
 
 Ключ і назва моделі — у .env (шаблон .env.example), решта — у config.py. Файл .env читаємо тут, а не в
 config.py: config імпортує і MCP-сервер, а йому ключ не потрібен.
@@ -23,13 +23,13 @@ def load_api_key() -> None:
         raise ConfigError("Немає ключа OPENAI_API_KEY: впиши його у файл .env")
 
 
-def make_llm() -> ChatOpenAI:
-    """Модель OpenAI з налаштуваннями проєкту."""
+def make_llm(model: str | None = None, reasoning_effort: str = config.LLM_REASONING_EFFORT) -> ChatOpenAI:
+    """Модель OpenAI з налаштуваннями проєкту. Без model — та, що для агентів; іншу просить суддя."""
     load_api_key()
     return ChatOpenAI(
-        model=os.getenv("OPENAI_MODEL") or config.LLM_MODEL,
+        model=model or os.getenv("OPENAI_MODEL") or config.LLM_MODEL,
         use_responses_api=True,
-        reasoning_effort=config.LLM_REASONING_EFFORT,
+        reasoning_effort=reasoning_effort,
         timeout=config.LLM_TIMEOUT_S,
         max_retries=config.LLM_MAX_RETRIES,
     )
