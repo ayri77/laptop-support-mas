@@ -161,7 +161,7 @@ class TestGraphTrajectory:
             return RouteDecision(action=(await router.ainvoke("куди?")).text, reasoning="тому що")
 
         async def finish(state):
-            return {"messages": [await writer.ainvoke("відповідь")], "completed": True}
+            return {"messages": [await writer.ainvoke("відповідь")]}
 
         agents = {"diagnostician": make_agent_node("diagnostician", react_agent())}
         final = await build_graph(decide, agents, finish).ainvoke(new_state("подвой 2"))

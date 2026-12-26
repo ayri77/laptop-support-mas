@@ -19,7 +19,7 @@ from mcp import ClientSession
 from pydantic import BaseModel, Field
 
 import config
-from guardrails import clean_text, input_guardrail
+from guardrails import clean_text, input_guardrail, output_guardrail
 from optimizer import (
     Plan,
     ReplanDecision,
@@ -54,7 +54,7 @@ class MASState(TypedDict):
     current_agent: str  # кого обрав супервізор
     results: list[str]  # підсумки агентів у цьому питанні: "агент: що з'ясував або зробив"
     step_count: int  # скільки агентів уже викликано в цьому питанні; ліміт перевіряє код
-    completed: bool  # фінальну відповідь дано
+    completed: bool  # фінальну відповідь дано й перевірено
     plan: list[str]  # план оптимізатора (крок 2.4)
     current_step: int  # крок цього плану (2.4)
     trajectory: Annotated[list[dict], operator.add]  # журнал кроків усіх агентів (2.6)
@@ -260,14 +260,31 @@ def make_finish(llm: BaseChatModel, session: ClientSession) -> Node:
     """Вузол finish: зводить підсумки агентів в одну відповідь за шаблоном laptop_report з MCP-сервера."""
 
     async def finish(state: MASState) -> dict:
-        """Взяти шаблон, спитати модель, повернути відповідь і позначити питання завершеним."""
+        """Взяти шаблон, спитати модель і повернути відповідь. Завершеним питання позначить output_guard."""
         arguments = {"question": state["messages"][-1].text, "findings": "\n".join(state["results"])}
         report_task = await load_mcp_prompt(session, "laptop_report", arguments=arguments)
         answer = await llm.ainvoke(report_task)
         # лише текст: блоки міркувань, які повертає Responses API, у розмові не потрібні
-        return {"messages": [AIMessage(answer.text)], "completed": True}
+        return {"messages": [AIMessage(answer.text)]}
 
     return finish
+
+
+# ============================== Перевірка відповіді ==============================
+
+
+async def output_guard(state: MASState) -> dict:
+    """Останній вузол графа: сховати персональні дані у відповіді й позначити питання завершеним.
+
+    Якщо щось сховано, у журнал іде запис із назвами типів, але без самих даних.
+    """
+    answer = state["messages"][-1]
+    text, found = output_guardrail(answer.text)
+    # відповідь повертаємо завжди: хто стежить за оновленнями графа (демо), бере її звідси вже перевіреною
+    update = {"messages": [AIMessage(text, id=answer.id)], "completed": True}
+    if found:
+        update["trajectory"] = [guard_step("output_guard", f"Приховано: {', '.join(found)}")]
+    return update
 
 
 # ============================== Граф ==============================
@@ -276,15 +293,16 @@ def make_finish(llm: BaseChatModel, session: ClientSession) -> Node:
 def build_graph(
     decide: Decide, agents: dict[str, Node], finish: Node, checkpointer: BaseCheckpointSaver | None = None
 ) -> CompiledStateGraph:
-    """Зібрати граф: перевірка питання, далі «зірка» — супервізор у центрі, кожен агент повертає керування йому.
+    """Зібрати граф: «зірка» з супервізором у центрі, на вході й на виході — перевірки.
 
     agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
-    finish — вузол, який пише відповідь користувачеві.
+    finish — вузол, який пише відповідь; користувач бачить її після output_guard.
     checkpointer — куди зберігати стан після кожного вузла; None — не зберігати.
     """
     builder = StateGraph(MASState)
-    # без logged: моделі тут немає, а запис про відмову вузол додає сам
+    # обидві перевірки без logged: моделі там немає, а запис у журнал вузол додає сам
     builder.add_node("input_guard", input_guard)
+    builder.add_node("output_guard", output_guard)
     builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
     builder.add_node("finish", logged("finish", finish))
     builder.add_edge(START, "input_guard")
@@ -294,7 +312,8 @@ def build_graph(
         builder.add_edge(name, "supervisor")
     # Список можливих шляхів: без нього LangGraph вважає, що route може повести в будь-який вузол.
     builder.add_conditional_edges("supervisor", route, [*agents, "finish"])
-    builder.add_edge("finish", END)
+    builder.add_edge("finish", "output_guard")
+    builder.add_edge("output_guard", END)
     return builder.compile(checkpointer=checkpointer)
 
 

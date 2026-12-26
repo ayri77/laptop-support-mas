@@ -4,7 +4,7 @@
 
 | Рівень | Що це | Стан | Файл |
 |---|---|---|---|
-| 1 | великий граф: перевірка питання, супервізор, чотири агенти, `finish` | `MASState` | `mas_langgraph.py` |
+| 1 | великий граф: перевірка питання, супервізор, чотири агенти, `finish`, перевірка відповіді | `MASState` | `mas_langgraph.py` |
 | 2 | оптимізатор: план і його виконання (Plan-and-Execute) | `OptimizerState` | `optimizer.py` |
 | 3 | ReAct-цикл: модель і інструменти | `ReactState` | `react_agent.py`, `safety.py` |
 
@@ -21,21 +21,23 @@ flowchart TD
     supervisor --> diagnostician & researcher & optimizer & general
     diagnostician & researcher & optimizer & general --> supervisor
     supervisor --> finish
-    finish --> stop
+    finish --> output_guard
+    output_guard --> stop
 ```
 
-Агенти не викликають один одного: кожен повертає керування супервізору. `input_guard` працює без моделі: підозріле або
-задовге питання отримує відмову ще до супервізора.
+Агенти не викликають один одного: кожен повертає керування супервізору. Обидві перевірки працюють без моделі:
+`input_guard` відмовляє на підозріле або задовге питання ще до супервізора, `output_guard` замінює персональні дані у
+відповіді мітками. Проміжні дані (підсумки агентів, результати інструментів) у стані й журналі лишаються як є.
 
 | Поле `MASState` | Хто пише | Хто читає |
 |---|---|---|
-| `messages` | `new_state` — питання, `input_guard` — очищене питання або відмова, `finish` — відповідь | `input_guard`, `agent_task`, `finish`, `graph_input` |
+| `messages` | `new_state` — питання, `input_guard` — очищене питання або відмова, `finish` — відповідь, `output_guard` — перевірена відповідь | `input_guard`, `agent_task`, `finish`, `output_guard`, `graph_input` |
 | `current_agent` | `supervisor` | `route` |
 | `results` | кожен агент дописує один рядок | `agent_task` (супервізор і наступні агенти), `finish` |
 | `step_count` | `supervisor` | `supervisor`: межа `MAX_AGENT_CALLS` |
-| `completed` | `finish`; `input_guard`, якщо відмовив | `after_input_guard`, демо |
+| `completed` | `output_guard`; `input_guard`, якщо відмовив | `after_input_guard`, демо |
 | `plan`, `current_step` | `optimizer`, копія зі свого стану | для перегляду; поля вимагає завдання |
-| `trajectory` | обгортка `logged` навколо кожного вузла; `input_guard` — запис про відмову | `run_record` → `trajectory.json` |
+| `trajectory` | обгортка `logged` навколо кожного вузла; `input_guard` і `output_guard` — запис, коли спрацювали | `run_record` → `trajectory.json` |
 | `pending_approval` | — | з'явиться на кроці 3.5 |
 
 `messages` і `trajectory` доповнюються: нове значення додається до старого. Решта полів замінюється.
@@ -100,6 +102,6 @@ flowchart LR
 | Файл | Що в ньому | Хто пише |
 |---|---|---|
 | `agent_state.db` | стан рівнів 1 і 2 після кожного вузла; рівень 3 після обриву починається заново | LangGraph |
-| `trajectory.json` | журнал усіх викликів моделі та інструментів і відмов захисту | `demo_mas.py all` |
+| `trajectory.json` | журнал усіх викликів моделі та інструментів і спрацювань захисту | `demo_mas.py all` |
 | `actions.json` | які програми вимкнено | `disable_startup_item` |
 | `chroma_db/` | база знань | `knowledge.py` |

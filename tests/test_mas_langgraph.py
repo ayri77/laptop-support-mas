@@ -33,6 +33,7 @@ from mas_langgraph import (
     make_researcher,
     make_supervisor,
     new_state,
+    output_guard,
     pick_tools,
     route,
     thread,
@@ -234,7 +235,7 @@ def stub_agent(name: str):
 
 async def stub_finish(state: MASState) -> dict:
     """Заглушка відповіді: склеює підсумки агентів."""
-    return {"messages": [AIMessage("; ".join(state["results"]))], "completed": True}
+    return {"messages": [AIMessage("; ".join(state["results"]))]}
 
 
 def stub_graph(*actions: str):
@@ -262,6 +263,7 @@ class TestBuildGraph:
             name,
             "supervisor",
             "finish",
+            "output_guard",
         ]
 
     async def test_two_agents_through_supervisor(self):
@@ -273,10 +275,11 @@ class TestBuildGraph:
             "optimizer",
             "supervisor",
             "finish",
+            "output_guard",
         ]
 
     async def test_finish_at_once(self):
-        assert await visited(stub_graph("finish")) == ["input_guard", "supervisor", "finish"]
+        assert await visited(stub_graph("finish")) == ["input_guard", "supervisor", "finish", "output_guard"]
 
     async def test_next_agent_sees_previous_result(self):
         final = await stub_graph("diagnostician", "optimizer", "finish").ainvoke(new_state("Чому гальмує?"))
@@ -307,7 +310,7 @@ class TestBuildGraph:
         monkeypatch.setattr(config, "MAX_AGENT_CALLS", 3)
         nodes = await visited(stub_graph("diagnostician"))
         assert nodes.count("diagnostician") == 3
-        assert nodes[-2:] == ["supervisor", "finish"]
+        assert nodes[-3:] == ["supervisor", "finish", "output_guard"]
 
     def test_edges_form_a_star(self):
         edges = {(edge.source, edge.target) for edge in stub_graph("finish").get_graph().edges}
@@ -317,7 +320,8 @@ class TestBuildGraph:
             ("input_guard", END),
             *(("supervisor", name) for name in (*AGENTS, "finish")),
             *((name, "supervisor") for name in AGENTS),
-            ("finish", END),
+            ("finish", "output_guard"),
+            ("output_guard", END),
         }
 
 
@@ -553,10 +557,10 @@ class TestMakeFinish:
         model = ScriptedModel(answer or AIMessage("Заважав Steam"))
         return model, await make_finish(model, mcp)(new_state("Чому гальмує?") | {"results": results})
 
-    async def test_answer_and_completed(self):
+    async def test_answer_only(self):
+        # completed поставить output_guard: доки відповідь не перевірено, питання не завершене
         _, update = await self.run(["diagnostician: з'явився Steam"])
-        assert set(update) == {"messages", "completed"}
-        assert update["completed"] is True
+        assert set(update) == {"messages"}
         assert [message.text for message in update["messages"]] == ["Заважав Steam"]
 
     async def test_model_gets_report_task(self):
@@ -574,6 +578,49 @@ class TestMakeFinish:
     async def test_without_results(self):
         model, _ = await self.run([])
         assert "Агенти не повернули результатів" in model.seen[0][0].text
+
+
+LEAK = "Власник: olena.demo@example.com, тел +380501234567"
+HIDDEN = "Власник: [EMAIL_REDACTED], тел [PHONE_INT_REDACTED]"
+
+
+class TestOutputGuard:
+    async def run(self, answer: str) -> dict:
+        """Стан після finish: питання й відповідь уже мають id."""
+        messages = [HumanMessage("Хто власник?", id="q1"), AIMessage(answer, id="a1")]
+        return await output_guard({**new_state("Хто власник?"), "messages": messages})
+
+    async def test_ordinary_answer(self):
+        update = await self.run("Заважав Steam")
+        assert update["messages"] == [AIMessage("Заважав Steam", id="a1")]
+        assert update["completed"] is True
+
+    async def test_nothing_hidden_nothing_logged(self):
+        assert (await self.run("Заважав Steam")).get("trajectory", []) == []
+
+    async def test_answer_is_replaced(self):
+        # той самий id: відповідь замінено, а не дописано другу
+        update = await self.run(LEAK)
+        assert update["messages"] == [AIMessage(HIDDEN, id="a1")]
+        assert update["completed"] is True
+
+    async def test_log_has_types_but_not_data(self):
+        [step] = (await self.run(LEAK))["trajectory"]
+        assert (step["agent_name"], step["type"]) == ("output_guard", "guard")
+        assert "EMAIL" in step["reason"] and "PHONE_INT" in step["reason"]
+        assert "olena" not in step["reason"]
+
+    async def test_inside_graph(self):
+        async def decide(state: MASState) -> RouteDecision:
+            return RouteDecision(action="finish", reasoning="тому що")
+
+        async def finish(state: MASState) -> dict:
+            return {"messages": [AIMessage(LEAK)]}
+
+        final = await build_graph(decide, {}, finish).ainvoke(new_state("Хто власник?"))
+        assert [message.text for message in final["messages"]] == ["Хто власник?", HIDDEN]
+        assert final["completed"] is True
+        assert [step["type"] for step in final["trajectory"]] == ["guard"]
 
 
 QUESTION = "Чому гальмує?"
@@ -597,7 +644,7 @@ def breaking_graph(log: list[str], checkpointer=None, broken: bool = False):
 
     async def finish(state: MASState) -> dict:
         log.append("finish")
-        return {"messages": [AIMessage("Відповідь")], "completed": True}
+        return {"messages": [AIMessage("Відповідь")]}
 
     agents = {name: agent(name) for name in ("diagnostician", "optimizer")}
     return build_graph(decide, agents, finish, checkpointer)
