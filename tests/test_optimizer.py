@@ -3,6 +3,7 @@
 import pytest
 from fakes import ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.tools import tool
 from langgraph.graph import END
 from pydantic import ValidationError
 
@@ -39,6 +40,7 @@ def start(**changes) -> OptimizerState:
         "step_results": [],
         "replans": 0,
         "finished": False,
+        "proposed": [],
         **changes,
     }
 
@@ -92,11 +94,11 @@ class TestExecutor:
 
     async def test_first_step(self):
         _, update = await self.run(AIMessage("є Steam"))
-        assert update == {"step_results": ["є Steam"], "current_step": 1}
+        assert update == {"step_results": ["є Steam"], "current_step": 1, "proposed": []}
 
     async def test_next_step_keeps_results(self):
         _, update = await self.run(calls(1), AIMessage("безпечно"), current_step=1, step_results=["є Steam"])
-        assert update == {"step_results": ["є Steam", "безпечно"], "current_step": 2}
+        assert update == {"step_results": ["є Steam", "безпечно"], "current_step": 2, "proposed": []}
 
     async def test_agent_gets_current_step(self):
         # виконавець бачить свій крок і результати попередніх, а наступного кроку не бачить
@@ -110,11 +112,40 @@ class TestExecutor:
     async def test_stopped_step_reports_reason(self):
         # зупинений крок — теж результат: replanner має його побачити
         _, update = await self.run(calls(1), calls(1))
-        assert update == {"step_results": [STOP_REASONS["loop"]], "current_step": 1}
+        assert update == {"step_results": [STOP_REASONS["loop"]], "current_step": 1, "proposed": []}
 
 
 def decision(action: str, updated_steps: list[str] | None = None) -> ReplanDecision:
     return ReplanDecision(reasoning="тому що", action=action, updated_steps=updated_steps)
+
+
+class TestExecutorProposals:
+    async def run(self, *names: str, **changes) -> dict:
+        """Модель хоче вимкнути names, по одному виклику на кожну програму; інструмент має лишитися незайманим."""
+
+        @tool
+        async def disable_startup_item(name: str) -> str:
+            """Вимкнути програму."""
+            raise AssertionError("інструмент викликано без згоди людини")
+
+        answers = [
+            AIMessage("", tool_calls=[{"name": "disable_startup_item", "args": {"name": name}, "id": f"id-{name}"}])
+            for name in names
+        ]
+        model = ScriptedModel(*answers, AIMessage("запропоновано"))
+        agent = build_react_agent(model, [disable_startup_item], "Ти виконавець", "optimizer")
+        return await make_executor(agent)(start(plan=PLAN, **changes))
+
+    async def test_proposals_go_to_state(self):
+        update = await self.run("Steam", "Docker Desktop")
+        assert [call["args"]["name"] for call in update["proposed"]] == ["Steam", "Docker Desktop"]
+        assert update["step_results"] == ["запропоновано"]
+
+    async def test_earlier_proposals_are_kept(self):
+        earlier = [{"name": "disable_startup_item", "args": {"name": "Steam"}, "id": "1", "type": "tool_call"}]
+        update = await self.run("Docker Desktop", proposed=earlier)
+        assert [call["args"]["name"] for call in update["proposed"]] == ["Steam", "Docker Desktop"]
+        assert len(earlier) == 1  # старий список не змінено
 
 
 class TestReplanner:

@@ -234,12 +234,17 @@ def make_optimizer_node(optimizer: CompiledStateGraph) -> Node:
     """Загорнути підграф оптимізатора у вузол великого графа."""
 
     async def node(state: MASState) -> dict:
-        """Запустити підграф на завданні з agent_task; у спільний стан ідуть підсумок, план і номер кроку."""
+        """Запустити підграф на завданні з agent_task.
+
+        У спільний стан ідуть підсумок, план, номер кроку і дії, про які треба спитати людину.
+        """
         final = await optimizer.ainvoke(new_task(agent_task(state)))
         return {
             "results": [*state["results"], f"optimizer: {optimizer_summary(final)}"],
             "plan": final["plan"],
             "current_step": final["current_step"],
+            "pending_actions": final["proposed"],
+            "pending_approval": bool(final["proposed"]),
         }
 
     return node

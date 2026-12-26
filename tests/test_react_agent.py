@@ -10,6 +10,7 @@ from langgraph.graph import END
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
 import config
+from hitl import PROPOSED, collect_proposals
 from react_agent import ReactState, after_guard, build_react_agent, make_access_check
 from trajectory_logger import record_steps
 
@@ -141,9 +142,52 @@ class TestAccessInsideAgent:
         call = {"name": "disable_startup_item", "args": {"name": "Steam"}, "id": "1"}
         model = ScriptedModel(AIMessage("", tool_calls=[call]), AIMessage("не можу"))
         agent = build_react_agent(model, [double, disable_startup_item], "промпт", "tester")
-        with record_steps("tester") as steps:
+        with record_steps("tester") as steps, collect_proposals() as proposed:
             state = await agent.ainvoke(start())
         assert done == []
+        assert proposed == []  # про заборонене людину не питаємо
         assert state["messages"][2].status == "error"
         assert state["messages"][-1].text == "не можу"  # цикл не впав: модель отримала відмову й відповіла
         assert [step["type"] for step in steps] == ["guard"]
+
+
+class TestRiskyAction:
+    """Оптимізатор має право на disable_startup_item, але виконувати його без згоди людини не може."""
+
+    async def run(self, *names: str):
+        done = []
+
+        @tool
+        async def disable_startup_item(name: str) -> str:
+            """Вимкнути програму."""
+            done.append(name)
+            return "вимкнено"
+
+        wanted = [{"name": "disable_startup_item", "args": {"name": name}, "id": f"id-{name}"} for name in names]
+        model = ScriptedModel(AIMessage("", tool_calls=wanted), AIMessage("запропоновано"))
+        agent = build_react_agent(model, [disable_startup_item], "промпт", "optimizer")
+        with collect_proposals() as proposed:
+            state = await agent.ainvoke(start())
+        return done, proposed, state["messages"]
+
+    async def test_not_executed_but_proposed(self):
+        done, [call], _ = await self.run("Steam")
+        assert done == []
+        assert call == {
+            "name": "disable_startup_item",
+            "args": {"name": "Steam"},
+            "id": "id-Steam",
+            "type": "tool_call",
+        }
+
+    async def test_model_gets_an_answer(self):
+        _, _, messages = await self.run("Steam")
+        answer = messages[2]
+        assert (answer.text, answer.name, answer.tool_call_id) == (PROPOSED, "disable_startup_item", "id-Steam")
+        assert answer.status == "success"  # це не відмова: крок зроблено
+        assert messages[-1].text == "запропоновано"
+
+    async def test_each_call_is_proposed(self):
+        done, proposed, _ = await self.run("Steam", "Docker Desktop")
+        assert done == []
+        assert [call["args"]["name"] for call in proposed] == ["Steam", "Docker Desktop"]

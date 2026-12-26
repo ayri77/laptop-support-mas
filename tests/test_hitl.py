@@ -6,7 +6,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
-from hitl import APPROVED, EDITED, REJECTED, make_approval_gate
+from hitl import APPROVED, EDITED, REJECTED, collect_proposals, make_approval_gate, propose
 from mas_langgraph import MASState, new_state, thread
 from trajectory_logger import logged
 
@@ -17,6 +17,19 @@ def action(name: str) -> dict:
     """Запропонована дія в тому вигляді, в якому виклик інструмента приходить від моделі."""
     args = {"name": name, "reason": "зайве"}
     return {"name": "disable_startup_item", "args": args, "id": f"id-{name}", "type": "tool_call"}
+
+
+class TestProposals:
+    def test_collected_in_order(self):
+        with collect_proposals() as proposed:
+            propose(action("Steam"))
+            propose(action("Docker Desktop"))
+        assert proposed == [action("Steam"), action("Docker Desktop")]
+
+    def test_nobody_collects(self):
+        # дія, про яку ніхто не спитає людину, не має зникнути мовчки
+        with pytest.raises(LookupError):
+            propose(action("Steam"))
 
 
 class TestApprovalGate:

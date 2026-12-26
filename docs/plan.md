@@ -297,3 +297,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 26.12 | 3.4 а) RateLimiter | 10 |
 | 26.12 | 3.4 б) частота на вході графа | 5 |
 | 26.12 | 3.5 а) вузол approval_gate | 15 |
+| 26.12 | 3.5 б) оптимізатор лише пропонує дії | 15 |

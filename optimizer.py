@@ -13,6 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
+from hitl import collect_proposals
 from react_agent import run_react_agent
 
 
@@ -51,6 +52,7 @@ class OptimizerState(TypedDict):
     step_results: list[str]  # результати виконаних кроків: step_results[i] — результат plan[i]
     replans: int  # скільки разів план уже змінювали
     finished: bool  # replanner вирішив, що роботу завершено
+    proposed: list[dict]  # ризикові дії з усіх виконаних кроків: про них спитають людину
 
 
 def new_task(task: str) -> OptimizerState:
@@ -63,6 +65,7 @@ def new_task(task: str) -> OptimizerState:
         "step_results": [],
         "replans": 0,
         "finished": False,
+        "proposed": [],
     }
 
 
@@ -112,11 +115,13 @@ def make_executor(agent: CompiledStateGraph):
     """Створити вузол executor; agent — ReAct-цикл з інструментами оптимізатора."""
 
     async def executor(state: OptimizerState) -> dict:
-        """Виконати один крок плану: записати результат і перейти до наступного номера."""
-        result = await run_react_agent(agent, step_task(state))
+        """Виконати один крок плану: записати результат і запропоновані дії, перейти до наступного номера."""
+        with collect_proposals() as proposed:
+            result = await run_react_agent(agent, step_task(state))
         return {
             "step_results": [*state["step_results"], result],
             "current_step": state["current_step"] + 1,
+            "proposed": [*state["proposed"], *proposed],
         }
 
     return executor

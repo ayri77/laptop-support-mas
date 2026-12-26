@@ -3,12 +3,47 @@
 Оптимізатор дію лише пропонує, а виконує її approval_gate — окремий вузол великого графа.
 """
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from langchain_core.tools import BaseTool
 from langgraph.types import interrupt
 
 from trajectory_logger import approval_step, record_step
+
+RISKY_TOOLS = {"disable_startup_item"}  # змінюють систему, тож виконуються лише за згодою людини
+
+# ============================== Пропозиція: агент просить дію, але не виконує ==============================
+
+# Відповідь моделі замість результату інструмента.
+PROPOSED = (
+    "Зміну запропоновано користувачеві: він вирішить, коли план буде завершено. Її ще не виконано, "
+    "повторювати виклик не потрібно."
+)
+
+# Куди складати пропозиції, поки працює агент. Без collect_proposals список не заданий, і propose впаде:
+# краще помилка, ніж дія, про яку людину так і не спитали.
+_proposed: ContextVar[list[dict]] = ContextVar("proposed")
+
+
+@contextmanager
+def collect_proposals() -> Iterator[list[dict]]:
+    """Збирати запропоновані дії, поки триває блок with. Віддає список, який поповнюється сам."""
+    proposed = []
+    token = _proposed.set(proposed)
+    try:
+        yield proposed
+    finally:
+        _proposed.reset(token)
+
+
+def propose(call: dict) -> None:
+    """Відкласти виклик ризикового інструмента до рішення людини."""
+    _proposed.get().append(call)
+
+
+# ============================== Рішення людини ==============================
 
 APPROVED = "Користувач погодив дію."
 EDITED = "Користувач виправив дію і погодив її."

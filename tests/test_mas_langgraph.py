@@ -495,11 +495,20 @@ class TestMakeOptimizerNode:
             "results": ["optimizer: 1. глянути → є Steam\nНе виконано:\n- вимкнути"],
             "plan": ["глянути", "вимкнути"],
             "current_step": 1,
+            "pending_actions": [],
+            "pending_approval": False,
         }
+
+    async def test_proposed_actions_wait_for_approval(self):
+        call = {"name": "disable_startup_item", "args": {"name": "Steam"}, "id": "1", "type": "tool_call"}
+        update = await self.run(plan=["вимкнути"], current_step=1, step_results=["запропоновано"], proposed=[call])
+        assert update["pending_actions"] == [call]
+        assert update["pending_approval"] is True
 
     async def test_empty_plan(self):
         update = await self.run(plan=[])
-        assert update == {"results": [f"optimizer: {NO_PLAN}"], "plan": [], "current_step": 0}
+        assert update["results"] == [f"optimizer: {NO_PLAN}"]
+        assert (update["plan"], update["current_step"]) == ([], 0)
 
     async def test_gets_question_and_earlier_results(self):
         state = new_state("Вимкни зайве") | {"results": ["diagnostician: з'явився Steam"]}
@@ -523,7 +532,8 @@ class TestMakeOptimizer:
 
     async def test_result_is_signed(self):
         _, update = await self.run()
-        assert update == {"results": ["optimizer: 1. глянути → є Steam"], "plan": ["глянути"], "current_step": 1}
+        assert update["results"] == ["optimizer: 1. глянути → є Steam"]
+        assert (update["plan"], update["current_step"]) == (["глянути"], 1)
 
     async def test_only_own_tools(self):
         model, _ = await self.run()

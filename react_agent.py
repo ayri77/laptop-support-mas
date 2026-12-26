@@ -16,6 +16,7 @@ from langgraph.prebuilt import ToolNode
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
 from guardrails import tool_guardrail
+from hitl import PROPOSED, RISKY_TOOLS, propose
 from safety import STOP_REASONS, guard
 from trajectory_logger import guard_step, record_step
 
@@ -48,13 +49,16 @@ def make_access_check(agent_name: str) -> Callable[[ToolCallRequest, Execute], A
     """Перевірка прав агента. ToolNode викликає її замість кожного виклику інструмента."""
 
     async def check_access(request: ToolCallRequest, execute: Execute) -> ToolMessage:
-        """Дозволено — виконати виклик. Заборонено — не виконувати: записати це в журнал і відповісти моделі відмовою."""
+        """Заборонено — відмовити моделі й записати це в журнал. Ризиково — запропонувати людині. Решту — виконати."""
         call = request.tool_call
-        if tool_guardrail(agent_name, call["name"]):
-            return await execute(request)
-        reason = f"Використання інструмента {call['name']} для агента {agent_name} заборонено"
-        record_step(guard_step(agent_name, reason))
-        return ToolMessage(reason, name=call["name"], tool_call_id=call["id"], status="error")
+        if not tool_guardrail(agent_name, call["name"]):
+            reason = f"Використання інструмента {call['name']} для агента {agent_name} заборонено"
+            record_step(guard_step(agent_name, reason))
+            return ToolMessage(reason, name=call["name"], tool_call_id=call["id"], status="error")
+        if call["name"] in RISKY_TOOLS:
+            propose(call)
+            return ToolMessage(PROPOSED, name=call["name"], tool_call_id=call["id"])
+        return await execute(request)
 
     return check_access
 
