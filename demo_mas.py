@@ -7,6 +7,8 @@
 Відновлення після краху — дві команди:
     uv run python demo_mas.py crash    процес обриває сам себе посеред плану оптимізатора
     uv run python demo_mas.py resume   новий процес продовжує те саме питання з agent_state.db
+
+Обмеження частоти: uv run python demo_mas.py flood — багато запитів підряд в одній розмові, модель не викликається.
 """
 
 import asyncio
@@ -34,6 +36,7 @@ from mas_langgraph import (
     make_general,
     make_optimizer,
     make_researcher,
+    new_state,
     thread,
 )
 from mcp_client import laptop_session
@@ -211,11 +214,21 @@ async def ask_all() -> None:
         print(f"{name:<16}{len(steps):>7}{tokens:>9}  {route_of(steps)}")
 
 
+async def ask_flood() -> None:
+    """На один запит більше, ніж дозволено за вікно. Питання — атака: його відхиляють без моделі, тож це безкоштовно."""
+    question = QUESTIONS["input_guard"]
+    async with open_mas() as graph:
+        await graph.checkpointer.adelete_thread("flood")
+        for number in range(1, config.RATE_MAX_CALLS + 2):
+            final = await graph.ainvoke(new_state(question), thread("flood"))
+            print(f"{number:>3}. {final['messages'][-1].text}")
+
+
 if __name__ == "__main__":
     # консоль Windows не завжди в UTF-8, а відповіді українською
     sys.stdout.reconfigure(encoding="utf-8")
     if len(sys.argv) != 2:
-        sys.exit(f"Вкажи одне питання: своє в лапках або готове (all, {', '.join(QUESTIONS)}, crash, resume)")
+        sys.exit(f"Вкажи одне питання: своє в лапках або готове (all, {', '.join(QUESTIONS)}, crash, resume, flood)")
     match sys.argv[1]:
         case "all":
             asyncio.run(ask_all())
@@ -223,5 +236,7 @@ if __name__ == "__main__":
             asyncio.run(ask_one("crash", QUESTIONS["both"], crash=CrashAfterStep(1)))
         case "resume":
             asyncio.run(ask_one("crash", QUESTIONS["both"], resume=True))
+        case "flood":
+            asyncio.run(ask_flood())
         case name:
             asyncio.run(ask_one(name if name in QUESTIONS else "own", QUESTIONS.get(name, name)))

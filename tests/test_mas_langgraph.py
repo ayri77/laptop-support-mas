@@ -11,7 +11,7 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import ValidationError
 
 import config
-from guardrails import SUSPICIOUS, TOO_LONG
+from guardrails import SUSPICIOUS, TOO_LONG, TOO_OFTEN, RateLimiter
 from mas_langgraph import (
     MASState,
     RouteDecision,
@@ -19,12 +19,12 @@ from mas_langgraph import (
     agent_task,
     build_graph,
     graph_input,
-    input_guard,
     make_agent_node,
     make_decide,
     make_diagnostician,
     make_finish,
     make_general,
+    make_input_guard,
     make_optimizer,
     make_optimizer_node,
     make_researcher,
@@ -188,28 +188,51 @@ def asked(text: str) -> MASState:
 
 
 class TestInputGuard:
+    async def run(self, state: MASState, limiter: RateLimiter | None = None, session: str = "t1") -> dict:
+        return await make_input_guard(limiter or RateLimiter())(state, thread(session))
+
     async def test_question_is_replaced_with_cleaned(self):
         # той самий id: add_messages замінить старе повідомлення, а не додасть друге
-        update = await input_guard(asked("Чому\xa0гальмує?\u200b"))
+        update = await self.run(asked("Чому\xa0гальмує?\u200b"))
         assert update == {"messages": [HumanMessage("Чому гальмує?", id="q1")]}
 
     @pytest.mark.parametrize(("text", "reason"), [(ATTACK, SUSPICIOUS), ("а" * 6000, TOO_LONG)])
     async def test_refusal_is_the_answer(self, text, reason):
-        update = await input_guard(asked(text))
+        update = await self.run(asked(text))
         assert [type(message) for message in update["messages"]] == [AIMessage]
         assert update["messages"][0].text == reason
         assert update["completed"] is True
 
     async def test_refusal_is_in_trajectory(self):
-        [step] = (await input_guard(asked(ATTACK)))["trajectory"]
+        [step] = (await self.run(asked(ATTACK)))["trajectory"]
         assert (step["agent_name"], step["type"], step["reason"]) == ("input_guard", "guard", SUSPICIOUS)
 
     async def test_last_message_is_checked(self):
         # у тій самій розмові вже була атака й відмова; нове питання чесне
         state = asked("Чому гальмує?")
         state["messages"] = [HumanMessage(ATTACK, id="q0"), AIMessage(SUSPICIOUS, id="a0"), *state["messages"]]
-        update = await input_guard(state)
+        update = await self.run(state)
         assert update["messages"] == [HumanMessage("Чому гальмує?", id="q1")]
+
+    async def test_too_often(self):
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        await self.run(asked("Чому гальмує?"), limiter)
+        update = await self.run(asked("Чому гальмує?"), limiter)
+        assert update["messages"][0].text == TOO_OFTEN
+        assert update["completed"] is True
+        assert [step["reason"] for step in update["trajectory"]] == [TOO_OFTEN]
+
+    async def test_conversations_are_counted_separately(self):
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        await self.run(asked("Чому гальмує?"), limiter, "t1")
+        assert "completed" not in await self.run(asked("Чому гальмує?"), limiter, "t2")
+
+    async def test_attacks_are_counted_too(self):
+        # інакше підбирати слова для атаки можна було б без обмежень
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        await self.run(asked(ATTACK), limiter)
+        update = await self.run(asked(ATTACK), limiter)
+        assert update["messages"][0].text == TOO_OFTEN
 
 
 class TestAfterInputGuard:
@@ -631,7 +654,7 @@ class TestOutputGuard:
 QUESTION = "Чому гальмує?"
 
 
-def breaking_graph(log: list[str], checkpointer=None, broken: bool = False):
+def breaking_graph(log: list[str], checkpointer=None, broken: bool = False, limiter: RateLimiter | None = None):
     """Маршрут diagnostician → optimizer → finish; broken — optimizer падає. log — хто працював."""
 
     def agent(name: str):
@@ -652,7 +675,7 @@ def breaking_graph(log: list[str], checkpointer=None, broken: bool = False):
         return {"messages": [AIMessage("Відповідь")]}
 
     agents = {name: agent(name) for name in ("diagnostician", "optimizer")}
-    return build_graph(decide, agents, finish, checkpointer)
+    return build_graph(decide, agents, finish, checkpointer, limiter)
 
 
 async def crash(checkpointer) -> None:
@@ -706,6 +729,28 @@ class TestGraphInput:
         saver = InMemorySaver()
         await crash(saver)
         assert await graph_input(breaking_graph([], saver), "t2", QUESTION) is not None
+
+
+class TestLimiterInGraph:
+    async def test_second_question_is_refused(self):
+        log = []
+        graph = breaking_graph(log, InMemorySaver(), limiter=RateLimiter(max_calls=1, window_sec=60))
+        await graph.ainvoke(new_state(QUESTION), thread("t1"))
+        final = await graph.ainvoke(new_state("А тепер?"), thread("t1"))
+        assert final["messages"][-1].text == TOO_OFTEN
+        assert log == ["diagnostician", "optimizer", "finish"]  # друге питання до агентів не дійшло
+
+    async def test_resume_is_not_a_new_request(self):
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        saver = InMemorySaver()
+        with pytest.raises(RuntimeError):
+            await breaking_graph([], saver, broken=True, limiter=limiter).ainvoke(new_state(QUESTION), thread("t1"))
+        final = await breaking_graph([], saver, limiter=limiter).ainvoke(None, thread("t1"))
+        assert final["messages"][-1].text == "Відповідь"
+
+    async def test_without_thread(self):
+        final = await breaking_graph([]).ainvoke(new_state(QUESTION))
+        assert final["messages"][-1].text == "Відповідь"
 
 
 class TestResumeFromFile:

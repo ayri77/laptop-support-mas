@@ -9,6 +9,7 @@ from typing import Annotated, Literal, TypedDict
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langchain_mcp_adapters.prompts import load_mcp_prompt
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -19,7 +20,7 @@ from mcp import ClientSession
 from pydantic import BaseModel, Field
 
 import config
-from guardrails import TOOL_PERMISSIONS, clean_text, input_guardrail, output_guardrail
+from guardrails import TOOL_PERMISSIONS, RateLimiter, clean_text, input_guardrail, output_guardrail
 from optimizer import (
     Plan,
     ReplanDecision,
@@ -95,21 +96,32 @@ def new_state(question: str) -> MASState:
 # ============================== Вхідна перевірка ==============================
 
 
-async def input_guard(state: MASState) -> dict:
-    """Перший вузол графа: перевірити питання до будь-якого виклику моделі.
+def make_input_guard(limiter: RateLimiter):
+    """Створити перший вузол графа. limiter один на весь граф: він пам'ятає запити всіх розмов."""
 
-    Питання пропущено — замінити його очищеним. Відхилено — одразу дати відмову як відповідь.
-    """
-    question = state["messages"][-1]
-    passed, text = input_guardrail(question.text)  # text — очищене питання або текст відмови
-    if not passed:
-        return {
-            "messages": [AIMessage(text)],
-            "completed": True,
-            "trajectory": [guard_step("input_guard", text)],
-        }
-    # той самий id: add_messages замінить питання, а не додасть друге
-    return {"messages": [HumanMessage(text, id=question.id)]}
+    async def input_guard(state: MASState, config: RunnableConfig) -> dict:
+        """Перевірити частоту запитів і саме питання до будь-якого виклику моделі.
+
+        Питання пропущено — замінити його очищеним. Відхилено — одразу дати відмову як відповідь.
+        config тут — налаштування запуску від LangGraph (їх створює thread), а не наш модуль config.
+        """
+        session_id = config["configurable"].get("thread_id")
+        question = state["messages"][-1]
+        # спершу частота: атаки теж рахуються, інакше слова для обходу можна було б підбирати без кінця
+        passed, text = limiter.check(session_id)
+        if passed:
+            passed, text = input_guardrail(question.text)
+        # тепер text — або очищене питання, або текст відмови від тієї перевірки, яка не пропустила
+        if not passed:
+            return {
+                "messages": [AIMessage(text)],
+                "completed": True,
+                "trajectory": [guard_step("input_guard", text)],
+            }
+        # той самий id: add_messages замінить питання, а не додасть друге
+        return {"messages": [HumanMessage(text, id=question.id)]}
+
+    return input_guard
 
 
 def after_input_guard(state: MASState) -> str:
@@ -286,17 +298,22 @@ async def output_guard(state: MASState) -> dict:
 
 
 def build_graph(
-    decide: Decide, agents: dict[str, Node], finish: Node, checkpointer: BaseCheckpointSaver | None = None
+    decide: Decide,
+    agents: dict[str, Node],
+    finish: Node,
+    checkpointer: BaseCheckpointSaver | None = None,
+    limiter: RateLimiter | None = None,
 ) -> CompiledStateGraph:
     """Зібрати граф: «зірка» з супервізором у центрі, на вході й на виході — перевірки.
 
     agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
     finish — вузол, який пише відповідь; користувач бачить її після output_guard.
     checkpointer — куди зберігати стан після кожного вузла; None — не зберігати.
+    limiter — межа частоти запитів; None — типова з config.
     """
     builder = StateGraph(MASState)
     # обидві перевірки без logged: моделі там немає, а запис у журнал вузол додає сам
-    builder.add_node("input_guard", input_guard)
+    builder.add_node("input_guard", make_input_guard(limiter or RateLimiter()))
     builder.add_node("output_guard", output_guard)
     builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
     builder.add_node("finish", logged("finish", finish))
