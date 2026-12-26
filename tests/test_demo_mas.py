@@ -1,26 +1,16 @@
-"""Перевірка тимчасової заміни ризикового інструмента: поки немає підтвердження, дія не виконується."""
+"""Перевірка допоміжних функцій демо: питання до людини й маршрут агентів."""
 
-from langchain_core.tools import tool
-
-from demo_mas import hold_back, route_of
+from demo_mas import ask_person, route_of
 
 
-class TestHoldBack:
-    async def test_same_for_model_but_does_nothing(self):
-        done = []
-
-        @tool
-        async def disable_startup_item(name: str, reason: str) -> str:
-            """Вимикає програму в автозапуску."""
-            done.append(name)
-            return "disabled"
-
-        held = hold_back(disable_startup_item)
-        assert (held.name, held.description) == (disable_startup_item.name, disable_startup_item.description)
-        assert held.args == disable_startup_item.args
-        result = await held.ainvoke({"name": "Steam", "reason": "гра"})
-        assert result["status"] == "not_confirmed"
-        assert done == []
+class TestAskPerson:
+    def test_asks_again_until_clear(self, monkeypatch, capsys):
+        answers = iter(["", "може", "так"])
+        monkeypatch.setattr("builtins.input", lambda prompt: next(answers))
+        request = {"message": "Підтвердити?", "tool": "disable_startup_item", "args": {"name": "Steam"}}
+        assert ask_person(request) == {"action": "approve"}
+        assert next(answers, None) is None
+        assert "name: Steam" in capsys.readouterr().out
 
 
 class TestRouteOf:

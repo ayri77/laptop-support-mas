@@ -59,8 +59,8 @@ class MASState(TypedDict):
     plan: list[str]  # план оптимізатора (крок 2.4)
     current_step: int  # крок цього плану (2.4)
     trajectory: Annotated[list[dict], operator.add]  # журнал кроків усіх агентів (2.6)
-    pending_approval: bool  # чекаємо на рішення людини (крок 3.5)
-    pending_actions: list[dict]  # ризикові дії, які запропонував агент: виклики інструментів з name, args та id (3.5)
+    pending_approval: bool  # чекаємо на рішення людини про pending_actions
+    pending_actions: list[dict]  # ризикові дії, які запропонував агент: виклики інструментів з name, args та id
 
 
 class RouteDecision(BaseModel):
@@ -267,6 +267,14 @@ def make_optimizer(llm: BaseChatModel, tools: list[BaseTool], protected: str) ->
     return make_optimizer_node(build_optimizer(planner, executor, replanner))
 
 
+# ============================== Рішення людини ==============================
+
+
+def after_agent(state: MASState) -> str:
+    """Умовне ребро після агента і після approval_gate: "approval_gate", поки є нерозглянуті дії, інакше supervisor."""
+    return "approval_gate" if state["pending_approval"] else "supervisor"
+
+
 # ============================== Відповідь користувачеві ==============================
 
 
@@ -307,6 +315,7 @@ async def output_guard(state: MASState) -> dict:
 def build_graph(
     decide: Decide,
     agents: dict[str, Node],
+    approval_gate: Node,
     finish: Node,
     checkpointer: BaseCheckpointSaver | None = None,
     limiter: RateLimiter | None = None,
@@ -314,6 +323,7 @@ def build_graph(
     """Зібрати граф: «зірка» з супервізором у центрі, на вході й на виході — перевірки.
 
     agents — назва вузла і сам вузол; назви ті самі, що в RouteDecision.action.
+    approval_gate — вузол, який питає людину про ризикові дії агентів; щоб граф міг зупинитися, потрібен checkpointer.
     finish — вузол, який пише відповідь; користувач бачить її після output_guard.
     checkpointer — куди зберігати стан після кожного вузла; None — не зберігати.
     limiter — межа частоти запитів; None — типова з config.
@@ -322,13 +332,15 @@ def build_graph(
     # обидві перевірки без logged: моделі там немає, а запис у журнал вузол додає сам
     builder.add_node("input_guard", make_input_guard(limiter or RateLimiter()))
     builder.add_node("output_guard", output_guard)
+    builder.add_node("approval_gate", logged("approval_gate", approval_gate))
     builder.add_node("supervisor", logged("supervisor", make_supervisor(decide)))
     builder.add_node("finish", logged("finish", finish))
     builder.add_edge(START, "input_guard")
     builder.add_conditional_edges("input_guard", after_input_guard, ["supervisor", END])
     for name, agent in agents.items():
         builder.add_node(name, logged(name, agent))
-        builder.add_edge(name, "supervisor")
+        builder.add_conditional_edges(name, after_agent, ["approval_gate", "supervisor"])
+    builder.add_conditional_edges("approval_gate", after_agent, ["approval_gate", "supervisor"])
     # Список можливих шляхів: без нього LangGraph вважає, що route може повести в будь-який вузол.
     builder.add_conditional_edges("supervisor", route, [*agents, "finish"])
     builder.add_edge("finish", "output_guard")

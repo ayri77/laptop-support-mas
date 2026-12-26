@@ -5,16 +5,20 @@ import time
 import pytest
 from fakes import SchemaModel, ScriptedModel, calls, double
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command
 from pydantic import ValidationError
 
 import config
 from guardrails import SUSPICIOUS, TOO_LONG, TOO_OFTEN, RateLimiter
+from hitl import make_approval_gate
 from mas_langgraph import (
     MASState,
     RouteDecision,
+    after_agent,
     after_input_guard,
     agent_task,
     build_graph,
@@ -261,6 +265,11 @@ async def stub_finish(state: MASState) -> dict:
     return {"messages": [AIMessage("; ".join(state["results"]))]}
 
 
+async def no_gate(state: MASState) -> dict:
+    """Вузол підтвердження для графів, де ризикових дій немає: дійти до нього граф не має."""
+    raise AssertionError("approval_gate викликано без ризикової дії")
+
+
 def stub_graph(*actions: str):
     """Граф із заглушками. Супервізор видає actions по черзі, остання повторюється."""
     queue = list(actions)
@@ -269,7 +278,7 @@ def stub_graph(*actions: str):
         action = queue.pop(0) if len(queue) > 1 else queue[0]
         return RouteDecision(action=action, reasoning="тому що")
 
-    return build_graph(decide, {name: stub_agent(name) for name in AGENTS}, stub_finish)
+    return build_graph(decide, {name: stub_agent(name) for name in AGENTS}, no_gate, stub_finish)
 
 
 async def visited(graph) -> list[str]:
@@ -318,7 +327,7 @@ class TestBuildGraph:
         async def decide(state: MASState) -> RouteDecision:
             raise AssertionError("супервізора викликано")
 
-        graph = build_graph(decide, {name: stub_agent(name) for name in AGENTS}, stub_finish)
+        graph = build_graph(decide, {name: stub_agent(name) for name in AGENTS}, no_gate, stub_finish)
         final = await graph.ainvoke(new_state(ATTACK))
         assert [message.text for message in final["messages"]] == [ATTACK, SUSPICIOUS]
         assert final["completed"] is True
@@ -342,7 +351,7 @@ class TestBuildGraph:
             ("input_guard", "supervisor"),
             ("input_guard", END),
             *(("supervisor", name) for name in (*AGENTS, "finish")),
-            *((name, "supervisor") for name in AGENTS),
+            *((name, target) for name in (*AGENTS, "approval_gate") for target in ("approval_gate", "supervisor")),
             ("finish", "output_guard"),
             ("output_guard", END),
         }
@@ -402,7 +411,7 @@ class TestMakeAgentNode:
         async def decide(state: MASState) -> RouteDecision:
             return RouteDecision(action=next(actions), reasoning="тому що")
 
-        graph = build_graph(decide, {"diagnostician": make_agent_node("diagnostician", react)}, stub_finish)
+        graph = build_graph(decide, {"diagnostician": make_agent_node("diagnostician", react)}, no_gate, stub_finish)
         final = await graph.ainvoke(new_state("Чому гальмує?"))
         assert [message.text for message in final["messages"]] == ["Чому гальмує?", "diagnostician: Мало пам'яті"]
 
@@ -656,7 +665,7 @@ class TestOutputGuard:
         async def finish(state: MASState) -> dict:
             return {"messages": [AIMessage(LEAK)]}
 
-        final = await build_graph(decide, {}, finish).ainvoke(new_state("Хто власник?"))
+        final = await build_graph(decide, {}, no_gate, finish).ainvoke(new_state("Хто власник?"))
         assert [message.text for message in final["messages"]] == ["Хто власник?", HIDDEN]
         assert final["completed"] is True
         assert [step["type"] for step in final["trajectory"]] == ["guard"]
@@ -686,7 +695,7 @@ def breaking_graph(log: list[str], checkpointer=None, broken: bool = False, limi
         return {"messages": [AIMessage("Відповідь")]}
 
     agents = {name: agent(name) for name in ("diagnostician", "optimizer")}
-    return build_graph(decide, agents, finish, checkpointer, limiter)
+    return build_graph(decide, agents, no_gate, finish, checkpointer, limiter)
 
 
 async def crash(checkpointer) -> None:
@@ -762,6 +771,82 @@ class TestLimiterInGraph:
     async def test_without_thread(self):
         final = await breaking_graph([]).ainvoke(new_state(QUESTION))
         assert final["messages"][-1].text == "Відповідь"
+
+
+class TestAfterAgent:
+    @pytest.mark.parametrize(("waiting", "node"), [(True, "approval_gate"), (False, "supervisor")])
+    def test_where_to(self, waiting, node):
+        assert after_agent({**new_state(QUESTION), "pending_approval": waiting}) == node
+
+
+def risky_graph(log: list[str], *names: str, checkpointer=None):
+    """Оптимізатор пропонує вимкнути names; log — хто працював і що справді вимкнено."""
+
+    @tool
+    async def disable_startup_item(name: str) -> str:
+        """Вимкнути програму."""
+        log.append(f"вимкнено {name}")
+        return "disabled"
+
+    async def optimizer(state: MASState) -> dict:
+        log.append("optimizer")
+        proposed = [
+            {"name": "disable_startup_item", "args": {"name": name}, "id": f"id-{name}", "type": "tool_call"}
+            for name in names
+        ]
+        return {"results": ["optimizer: план"], "pending_actions": proposed, "pending_approval": bool(proposed)}
+
+    async def decide(state: MASState) -> RouteDecision:
+        log.append(f"supervisor бачить {len(state['results'])}")
+        return RouteDecision(action="finish" if state["results"] else "optimizer", reasoning="тому що")
+
+    gate = make_approval_gate([disable_startup_item])
+    return build_graph(decide, {"optimizer": optimizer}, gate, stub_finish, checkpointer or InMemorySaver())
+
+
+class TestApprovalInGraph:
+    async def test_graph_stops_before_action(self):
+        log = []
+        state = await risky_graph(log, "Steam").ainvoke(new_state(QUESTION), thread("t1"))
+        assert state["__interrupt__"][0].value["args"] == {"name": "Steam"}
+        assert log == ["supervisor бачить 0", "optimizer"]
+        assert state["completed"] is False
+
+    async def test_every_action_is_decided_before_supervisor(self):
+        # оптимізатор удруге не працює, а супервізор бачить план і обидва рішення
+        log = []
+        graph = risky_graph(log, "Steam", "Docker Desktop")
+        await graph.ainvoke(new_state(QUESTION), thread("t1"))
+        await graph.ainvoke(Command(resume={"action": "reject"}), thread("t1"))
+        final = await graph.ainvoke(Command(resume={"action": "approve"}), thread("t1"))
+        assert log == ["supervisor бачить 0", "optimizer", "вимкнено Docker Desktop", "supervisor бачить 3"]
+        assert final["completed"] is True
+
+    async def test_decisions_are_in_trajectory(self):
+        graph = risky_graph([], "Steam")
+        await graph.ainvoke(new_state(QUESTION), thread("t1"))
+        final = await graph.ainvoke(Command(resume={"action": "approve"}), thread("t1"))
+        steps = [(step["agent_name"], step["type"]) for step in final["trajectory"]]
+        assert steps == [("approval_gate", "approval"), ("approval_gate", "tool")]
+
+    async def test_no_risky_actions_no_pause(self):
+        final = await risky_graph([]).ainvoke(new_state(QUESTION), thread("t1"))
+        assert "__interrupt__" not in final
+        assert final["completed"] is True
+
+    async def test_answer_after_restart(self, tmp_path):
+        """Процес закрили на паузі: новий знаходить її в базі, ще раз питає і лише тоді виконує."""
+        path, log = str(tmp_path / "agent_state.db"), []
+        async with AsyncSqliteSaver.from_conn_string(path) as saver:
+            await risky_graph(log, "Steam", checkpointer=saver).ainvoke(new_state(QUESTION), thread("t1"))
+        async with AsyncSqliteSaver.from_conn_string(path) as saver:
+            graph = risky_graph(log, "Steam", checkpointer=saver)
+            state = await graph.ainvoke(await graph_input(graph, "t1", QUESTION), thread("t1"))
+            assert state["__interrupt__"][0].value["args"] == {"name": "Steam"}
+            final = await graph.ainvoke(Command(resume={"action": "approve"}), thread("t1"))
+        assert log.count("optimizer") == 1
+        assert log.count("вимкнено Steam") == 1
+        assert final["completed"] is True
 
 
 class TestResumeFromFile:

@@ -2,12 +2,15 @@
 
 import pytest
 from langchain_core.tools import tool
+from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
-from hitl import APPROVED, EDITED, REJECTED, collect_proposals, make_approval_gate, propose
+from hitl import APPROVED, EDITED, REJECTED, collect_proposals, make_approval_gate, parse_decision, propose
+from laptop_source import SnapshotSource
 from mas_langgraph import MASState, new_state, thread
+from mcp_client import laptop_session
 from trajectory_logger import logged
 
 T1 = thread("t1")
@@ -30,6 +33,42 @@ class TestProposals:
         # дія, про яку ніхто не спитає людину, не має зникнути мовчки
         with pytest.raises(LookupError):
             propose(action("Steam"))
+
+
+class TestParseDecision:
+    @pytest.mark.parametrize(
+        ("text", "decision"),
+        [
+            ("так", {"action": "approve"}),
+            (" Так ", {"action": "approve"}),
+            ("ні", {"action": "reject", "reason": ""}),
+            ("ні граю щовечора", {"action": "reject", "reason": "граю щовечора"}),
+            ("зміни Docker Desktop", {"action": "edit", "args": {"name": "Docker Desktop"}}),
+        ],
+    )
+    def test_clear_answer(self, text, decision):
+        assert parse_decision(text) == decision
+
+    @pytest.mark.parametrize("text", ["", "може", "зміни", "такий"])
+    def test_unclear_answer(self, text):
+        assert parse_decision(text) is None
+
+
+class TestRealTool:
+    async def test_edited_args_reach_the_server(self):
+        """Справжній disable_startup_item з MCP-сервера: виклик із черги він приймає як є."""
+        async with laptop_session() as session:
+            builder = StateGraph(MASState)
+            builder.add_node(
+                "approval_gate", logged("approval_gate", make_approval_gate(await load_mcp_tools(session)))
+            )
+            graph = builder.add_edge(START, "approval_gate").compile(checkpointer=InMemorySaver())
+            proposed = {"pending_approval": True, "pending_actions": [action("Steam")]}
+            await graph.ainvoke({**new_state("Вимкни зайве"), **proposed}, T1)
+            decision = {"action": "edit", "args": {"name": "Docker Desktop"}}
+            state = await graph.ainvoke(Command(resume=decision), T1)
+        assert "disabled" in state["results"][0]
+        assert [done["name"] for done in SnapshotSource().actions()] == ["Docker Desktop"]
 
 
 class TestApprovalGate:
@@ -86,13 +125,14 @@ class TestApprovalGate:
         state = await self.answer(graph, action="reject", reason="граю щовечора")
         assert disabled == []
         assert REJECTED in state["results"][1]
-        assert "граю щовечора" in state["results"][1]
+        assert "Причина: граю щовечора" in state["results"][1]
 
     async def test_reject_without_reason(self, graph, disabled):
         await self.start(graph, "Steam")
         state = await self.answer(graph, action="reject")
         assert disabled == []
         assert REJECTED in state["results"][1]
+        assert "Причина" not in state["results"][1]
 
     async def test_edit(self, graph, disabled):
         # людина змінила лише name, тож reason лишається від агента

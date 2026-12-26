@@ -177,7 +177,7 @@ class TestGraphTrajectory:
             return {"messages": [await writer.ainvoke("відповідь")]}
 
         agents = {"diagnostician": make_agent_node("diagnostician", react_agent())}
-        final = await build_graph(decide, agents, finish).ainvoke(new_state("подвой 2"))
+        final = await build_graph(decide, agents, finish, finish).ainvoke(new_state("подвой 2"))
         assert [(step["agent_name"], step["node"]) for step in final["trajectory"]] == [
             ("supervisor", "supervisor"),
             ("diagnostician", "diagnostician/model"),

@@ -3,6 +3,7 @@
 Запуск: uv run python demo_mas.py all — усі готові питання підряд, журнал у trajectory.json.
 Замість all — назва одного питання з QUESTIONS або власне питання в лапках; журнал тоді в runs/.
 Потрібен ключ OpenAI у .env; модель викликається по-справжньому.
+Перед кожною зміною системи демо зупиняється і чекає на відповідь людини.
 
 Відновлення після краху — дві команди:
     uv run python demo_mas.py crash    процес обриває сам себе посеред плану оптимізатора
@@ -18,13 +19,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from langchain_core.messages import AIMessage, ToolMessage
-from langchain_core.tools import BaseTool, StructuredTool
 from langchain_mcp_adapters.resources import get_mcp_resource
 from langchain_mcp_adapters.tools import load_mcp_tools
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
 
 import config
+from hitl import make_approval_gate, parse_decision
 from knowledge import search_knowledge
 from llm import make_llm
 from mas_langgraph import (
@@ -59,19 +61,15 @@ QUESTIONS = {
 }
 
 
-def hold_back(tool: BaseTool) -> BaseTool:
-    """Тимчасова заміна ризикового інструмента, поки немає підтвердження людиною (крок 3.5).
-
-    Для моделі назва, опис і параметри ті самі, але дія не виконується.
-    """
-
-    async def refuse(**kwargs) -> dict:
-        return {
-            "status": "not_confirmed",
-            "messages": ["Користувач ще не підтвердив цю дію: нічого не змінено. Повторювати виклик не потрібно"],
-        }
-
-    return StructuredTool(name=tool.name, description=tool.description, args_schema=tool.args_schema, coroutine=refuse)
+def ask_person(request: dict) -> dict:
+    """Показати, що хоче зробити агент, і дочекатися зрозумілої відповіді людини."""
+    print(f"\n>>> {request['message']} {request['tool']}")
+    for name, value in request["args"].items():
+        print(f"      {name}: {value}")
+    decision = None
+    while decision is None:
+        decision = parse_decision(input("    так | ні [причина] | зміни <інша назва>: "))
+    return decision
 
 
 def describe(update: dict) -> list[str]:
@@ -142,8 +140,7 @@ async def open_mas() -> AsyncIterator[CompiledStateGraph]:
     async with laptop_session() as session, AsyncSqliteSaver.from_conn_string(str(config.AGENT_STATE_PATH)) as saver:
         await saver.setup()  # таблиці: у новій базі їх ще немає
         laptop_tools = await load_mcp_tools(session)
-        tools = [hold_back(tool) if tool.name == "disable_startup_item" else tool for tool in laptop_tools]
-        tools.append(search_knowledge)
+        tools = [*laptop_tools, search_knowledge]
         [summary] = await get_mcp_resource(session, "laptop://data-summary")
         [protected] = await get_mcp_resource(session, "laptop://protected-startup")
         agents = {
@@ -152,7 +149,7 @@ async def open_mas() -> AsyncIterator[CompiledStateGraph]:
             "optimizer": make_optimizer(llm, tools, protected.as_string()),
             "general": make_general(llm),
         }
-        yield build_graph(make_decide(llm), agents, make_finish(llm, session), saver)
+        yield build_graph(make_decide(llm), agents, make_approval_gate(laptop_tools), make_finish(llm, session), saver)
 
 
 async def ask(
@@ -161,7 +158,9 @@ async def ask(
     """Поставити одне питання, показати кожен крок і повернути траєкторію. resume — лише продовжити перерване."""
     print(f"ПИТАННЯ: {question}\n")
     if not resume:
-        await graph.checkpointer.adelete_thread(thread_id)  # кожен прогін демо — з чистого аркуша
+        # кожен прогін демо — з чистого аркуша: інакше вимкнене минулого разу вже не було б що вимикати
+        await graph.checkpointer.adelete_thread(thread_id)
+        config.ACTIONS_PATH.unlink(missing_ok=True)
     start = await graph_input(graph, thread_id, question)
     if resume and start is not None:
         print("Продовжувати нічого: перерваного питання в базі немає. Спершу запусти crash.")
@@ -172,15 +171,24 @@ async def ask(
 
     # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа.
     # durability="sync": стан записано в базу до початку наступного вузла, тож обрив його не з'їсть.
-    async for _, chunk in graph.astream(
-        start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
-    ):
-        for update in chunk.values():
-            update = update or {}  # guard без зупинки нічого не змінює
-            for line in describe(update):
-                print(line)
-            if crash:
-                crash.check(update)
+    working = True
+    while working:
+        async for _, chunk in graph.astream(
+            start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
+        ):
+            for node, update in chunk.items():
+                if node == "__interrupt__":  # це не оновлення стану, а пауза: її опрацюємо нижче
+                    continue
+                update = update or {}  # guard без зупинки нічого не змінює
+                for line in describe(update):
+                    print(line)
+                if crash:
+                    crash.check(update)
+        # граф зупинився: або питання завершено, або approval_gate чекає на людину
+        pauses = (await graph.aget_state(thread(thread_id))).interrupts
+        if pauses:
+            start = Command(resume=ask_person(pauses[0].value))
+        working = bool(pauses)
     if crash:
         print("\nОбриву не сталося: оптимізатор не дійшов до наступного кроку плану. Запусти crash ще раз.")
     # зі стану, а не з потоку: там є і кроки, зроблені до краху

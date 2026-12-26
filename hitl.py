@@ -1,15 +1,27 @@
 """Підтвердження людиною (HITL): ризикова дія чекає, поки користувач її погодить, відхилить або виправить.
 
 Оптимізатор дію лише пропонує, а виконує її approval_gate — окремий вузол великого графа.
+
+Демо трьох відповідей (approve, reject, edit), без моделі: uv run python hitl.py
 """
 
+import asyncio
+import sys
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from langchain_core.tools import BaseTool
-from langgraph.types import interrupt
+from langchain_mcp_adapters.tools import load_mcp_tools
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
+import config
+from laptop_source import SnapshotSource
+from mcp_client import laptop_session
 from trajectory_logger import approval_step, record_step
 
 RISKY_TOOLS = {"disable_startup_item"}  # змінюють систему, тож виконуються лише за згодою людини
@@ -47,12 +59,29 @@ def propose(call: dict) -> None:
 
 APPROVED = "Користувач погодив дію."
 EDITED = "Користувач виправив дію і погодив її."
-REJECTED = "Дію не погоджено, нічого не змінено."
+REJECTED = "Користувач не погодив дію, нічого не змінено."
 
 
 def approval_request(call: dict) -> dict:
     """Що побачить людина під час паузи: який інструмент і з якими аргументами хоче викликати агент."""
     return {"message": "Підтвердити ризикову дію?", "tool": call["name"], "args": call["args"]}
+
+
+def parse_decision(text: str) -> dict | None:
+    """Відповідь людини з консолі → рішення для approval_gate. None — не зрозуміли, треба перепитати.
+
+    так | ні [причина] | зміни <інша назва>
+    """
+    word, _, rest = text.strip().partition(" ")
+    rest = rest.strip()
+    match word.lower():
+        case "так" | "yes" | "y":
+            return {"action": "approve"}
+        case "ні" | "no" | "n":
+            return {"action": "reject", "reason": rest}
+        case "зміни" | "edit" if rest:
+            return {"action": "edit", "args": {"name": rest}}
+    return None
 
 
 def result_line(call: dict, text: str) -> str:
@@ -85,7 +114,9 @@ def make_approval_gate(tools: list[BaseTool]) -> Callable[[dict], Awaitable[dict
             call = {**call, "args": {**call["args"], **decision["args"]}}
             text = f"{EDITED} {await execute(call)}"
         else:  # reject, а також незрозуміла відповідь: виконуємо лише те, на що є явна згода
-            text = f"{REJECTED} {decision.get('reason', '')}"
+            text = REJECTED
+            if decision.get("reason"):
+                text += f" Причина: {decision['reason']}"
 
         return {
             "results": [*state["results"], result_line(call, text)],
@@ -94,3 +125,45 @@ def make_approval_gate(tools: list[BaseTool]) -> Callable[[dict], Awaitable[dict
         }
 
     return approval_gate
+
+
+# ============================== Демо: три відповіді без моделі ==============================
+
+SCENARIOS = {
+    "approve": {"action": "approve"},
+    "reject": {"action": "reject", "reason": "граю щовечора"},
+    "edit": {"action": "edit", "args": {"name": "Docker Desktop"}},
+    "edit: захищений елемент": {"action": "edit", "args": {"name": "SecurityHealth"}},
+}
+
+
+async def demo() -> None:
+    """Щоразу запропоновано вимкнути Steam, а людина відповідає по-різному. Інструмент справжній, з MCP-сервера."""
+    # імпорт тут, а не вгорі: mas_langgraph сам залежить від цього модуля
+    from mas_langgraph import MASState, new_state, thread
+
+    args = {"name": "Steam", "reason": "Лаунчер ігор, після входу одразу не потрібен."}
+    call = {"name": "disable_startup_item", "args": args, "id": "demo", "type": "tool_call"}
+    for name, decision in SCENARIOS.items():
+        print(f"\n=== {name} ===")
+        with TemporaryDirectory() as folder:  # свій файл дій: actions.json проєкту не змінюється
+            config.ACTIONS_PATH = Path(folder) / "actions.json"
+            async with laptop_session() as session:
+                builder = StateGraph(MASState)
+                builder.add_node("approval_gate", make_approval_gate(await load_mcp_tools(session)))
+                builder.add_edge(START, "approval_gate")
+                builder.add_edge("approval_gate", END)
+                graph = builder.compile(checkpointer=InMemorySaver())  # без checkpointer пауза неможлива
+
+                proposed = {"pending_approval": True, "pending_actions": [call]}
+                state = await graph.ainvoke({**new_state("Вимкни зайве"), **proposed}, thread(name))
+                print("пауза:  ", state["__interrupt__"][0].value)
+                print("людина: ", decision)
+                state = await graph.ainvoke(Command(resume=decision), thread(name))
+                print("підсумок:", state["results"][0])
+            print("вимкнено насправді:", [action["name"] for action in SnapshotSource().actions()] or "нічого")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    asyncio.run(demo())
