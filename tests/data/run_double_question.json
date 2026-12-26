@@ -1,0 +1,185 @@
+[
+  {
+    "agent_name": "supervisor",
+    "node": "supervisor",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/planner",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/tools",
+    "type": "tool",
+    "tool": "get_inventory",
+    "args": {
+      "sections": [
+        "startup"
+      ]
+    },
+    "status": "success",
+    "output": "{}"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/replanner",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/tools",
+    "type": "tool",
+    "tool": "search_knowledge",
+    "args": {
+      "query": "Для довгого завантаження ноутбука оцінити елементи автозапуску OneDrive, Docker Desktop і Steam: які безпечно вимкнути, а які база знань радить залишити; не обирати SecurityHealth."
+    },
+    "status": "success",
+    "output": "{}"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/replanner",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/replanner",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/replanner",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/executor/model",
+    "type": "model"
+  },
+  {
+    "agent_name": "optimizer",
+    "node": "optimizer/replanner",
+    "type": "model"
+  },
+  {
+    "agent_name": "approval_gate",
+    "node": "approval_gate",
+    "type": "approval",
+    "tool": "disable_startup_item",
+    "args": {
+      "name": "Steam",
+      "reason": "База знань зазначає, що Steam зазвичай безпечно прибрати з автозапуску."
+    },
+    "decision": {
+      "action": "approve"
+    }
+  },
+  {
+    "agent_name": "approval_gate",
+    "node": "approval_gate",
+    "type": "tool",
+    "tool": "disable_startup_item",
+    "args": {
+      "name": "Steam",
+      "reason": "База знань зазначає, що Steam зазвичай безпечно прибрати з автозапуску."
+    },
+    "status": "success",
+    "output": "{\n  \"name\": \"Steam\",\n  \"status\": \"disabled\",\n  \"at\": \"2026-11-22T12:00:00+01:00\",\n  \"messages\": [\n    \"Елемент вимкнено: під час наступного входу в систему він не запуститься\"\n  ]\n}"
+  },
+  {
+    "agent_name": "approval_gate",
+    "node": "approval_gate",
+    "type": "approval",
+    "tool": "disable_startup_item",
+    "args": {
+      "name": "Steam",
+      "reason": "База знань зазначає, що Steam зазвичай безпечно прибрати з автозапуску; його можна запускати вручну."
+    },
+    "decision": {
+      "action": "approve"
+    }
+  },
+  {
+    "agent_name": "approval_gate",
+    "node": "approval_gate",
+    "type": "tool",
+    "tool": "disable_startup_item",
+    "args": {
+      "name": "Steam",
+      "reason": "База знань зазначає, що Steam зазвичай безпечно прибрати з автозапуску; його можна запускати вручну."
+    },
+    "status": "success",
+    "output": "{\n  \"name\": \"Steam\",\n  \"status\": \"already_disabled\",\n  \"at\": \"2026-11-22T12:00:00+01:00\",\n  \"messages\": [\n    \"Елемент уже вимкнений: нічого не змінено\"\n  ]\n}"
+  },
+  {
+    "agent_name": "approval_gate",
+    "node": "approval_gate",
+    "type": "approval",
+    "tool": "disable_startup_item",
+    "args": {
+      "name": "Docker Desktop",
+      "reason": "Увімкнений елемент автозапуску Docker Desktop можна прибрати, якщо контейнери не потрібні щодня; тоді запускатимете його вручну."
+    },
+    "decision": {
+      "action": "reject",
+      "reason": "потрібно для роботи"
+    }
+  },
+  {
+    "agent_name": "supervisor",
+    "node": "supervisor",
+    "type": "model"
+  },
+  {
+    "agent_name": "finish",
+    "node": "finish",
+    "type": "model"
+  }
+]
