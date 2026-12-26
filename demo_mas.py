@@ -42,6 +42,7 @@ from mas_langgraph import (
     thread,
 )
 from mcp_client import laptop_session
+from observability import flush_tracing, run_label, setup_tracing, traced
 from trajectory_logger import run_record, save_trajectory, tokens_by
 
 # Готові питання. Назва — кого на ньому очікуємо побачити; обирає агента все одно супервізор.
@@ -135,8 +136,10 @@ def route_of(steps: list[dict]) -> str:
 
 @asynccontextmanager
 async def open_mas() -> AsyncIterator[CompiledStateGraph]:
-    """Уся система: MCP-сервер, база стану й граф. Після блоку with сервер зупинено, базу закрито."""
+    """Уся система: MCP-сервер, база стану й граф. Після блоку with сервер зупинено, базу закрито, трейси надіслано."""
     llm = make_llm()
+    if setup_tracing():
+        print("Трасування LangSmith увімкнено")
     async with laptop_session() as session, AsyncSqliteSaver.from_conn_string(str(config.AGENT_STATE_PATH)) as saver:
         await saver.setup()  # таблиці: у новій базі їх ще немає
         laptop_tools = await load_mcp_tools(session)
@@ -150,13 +153,18 @@ async def open_mas() -> AsyncIterator[CompiledStateGraph]:
             "general": make_general(llm),
         }
         yield build_graph(make_decide(llm), agents, make_approval_gate(laptop_tools), make_finish(llm, session), saver)
+    flush_tracing()
 
 
 async def ask(
     graph: CompiledStateGraph, thread_id: str, question: str, resume: bool = False, crash: CrashAfterStep | None = None
-) -> list[dict]:
-    """Поставити одне питання, показати кожен крок і повернути траєкторію. resume — лише продовжити перерване."""
-    print(f"ПИТАННЯ: {question}\n")
+) -> dict | None:
+    """Поставити одне питання, показати кожен крок і повернути запис прогону для журналу.
+
+    resume — лише продовжити перерване; None — продовжувати нічого.
+    """
+    label = run_label(thread_id)
+    print(f"ПРОГІН: {label}\nПИТАННЯ: {question}\n")
     if not resume:
         # кожен прогін демо — з чистого аркуша: інакше вимкнене минулого разу вже не було б що вимикати
         await graph.checkpointer.adelete_thread(thread_id)
@@ -164,17 +172,23 @@ async def ask(
     start = await graph_input(graph, thread_id, question)
     if resume and start is not None:
         print("Продовжувати нічого: перерваного питання в базі немає. Спершу запусти crash.")
-        return []
+        return None
     if resume:
         saved = await graph.aget_state(thread(thread_id))
         print(f"Продовжую з бази. Наступний вузол: {saved.next[0]}, підсумків уже є: {len(saved.values['results'])}")
+
+    run_config = traced(thread(thread_id), label, "demo", thread_id)
 
     # subgraphs=True: показувати й кроки ReAct-циклу всередині агента, а не лише вузли великого графа.
     # durability="sync": стан записано в базу до початку наступного вузла, тож обрив його не з'їсть.
     working = True
     while working:
         async for _, chunk in graph.astream(
-            start, thread(thread_id), stream_mode="updates", subgraphs=True, durability="sync"
+            start,
+            run_config,
+            stream_mode="updates",
+            subgraphs=True,
+            durability="sync",
         ):
             for node, update in chunk.items():
                 if node == "__interrupt__":  # це не оновлення стану, а пауза: її опрацюємо нижче
@@ -192,19 +206,19 @@ async def ask(
     if crash:
         print("\nОбриву не сталося: оптимізатор не дійшов до наступного кроку плану. Запусти crash ще раз.")
     # зі стану, а не з потоку: там є і кроки, зроблені до краху
-    return (await graph.aget_state(thread(thread_id))).values["trajectory"]
+    return run_record(label, question, (await graph.aget_state(thread(thread_id))).values["trajectory"])
 
 
 async def ask_one(thread_id: str, question: str, resume: bool = False, crash: CrashAfterStep | None = None) -> None:
     """Одне питання: журнал у runs/, щоб не затерти trajectory.json повного демо."""
     async with open_mas() as graph:
-        steps = await ask(graph, thread_id, question, resume, crash)
-    if not steps:
+        run = await ask(graph, thread_id, question, resume, crash)
+    if run is None:
         return
     path = config.PROJECT_DIR / "runs" / f"{thread_id}.json"
     path.parent.mkdir(exist_ok=True)
-    save_trajectory([run_record(question, steps)], path)
-    print_tokens(steps)
+    save_trajectory([run], path)
+    print_tokens(run["steps"])
 
 
 async def ask_all() -> None:
@@ -214,10 +228,11 @@ async def ask_all() -> None:
         for name, question in QUESTIONS.items():
             print(f"\n{'=' * 30} {name} {'=' * 30}")
             runs[name] = await ask(graph, name, question)
-    save_trajectory([run_record(QUESTIONS[name], steps) for name, steps in runs.items()], config.TRAJECTORY_PATH)
+    save_trajectory(list(runs.values()), config.TRAJECTORY_PATH)
 
     print(f"\n{'питання':<16}{'кроків':>7}{'токенів':>9}  хто працював")
-    for name, steps in runs.items():
+    for name, run in runs.items():
+        steps = run["steps"]
         tokens = sum(row["input_tokens"] + row["output_tokens"] for row in tokens_by("agent_name", steps).values())
         print(f"{name:<16}{len(steps):>7}{tokens:>9}  {route_of(steps)}")
 
@@ -225,10 +240,11 @@ async def ask_all() -> None:
 async def ask_flood() -> None:
     """На один запит більше, ніж дозволено за вікно. Питання — атака: його відхиляють без моделі, тож це безкоштовно."""
     question = QUESTIONS["input_guard"]
+    run_config = traced(thread("flood"), run_label("flood"), "demo", "flood")
     async with open_mas() as graph:
         await graph.checkpointer.adelete_thread("flood")
         for number in range(1, config.RATE_MAX_CALLS + 2):
-            final = await graph.ainvoke(new_state(question), thread("flood"))
+            final = await graph.ainvoke(new_state(question), run_config)
             print(f"{number:>3}. {final['messages'][-1].text}")
 
 

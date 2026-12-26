@@ -178,9 +178,10 @@ def tokens_by(field: str, steps: list[dict]) -> dict[str, dict]:
     return tokens
 
 
-def run_record(question: str, steps: list[dict]) -> dict:
-    """Один прогін для trajectory.json: питання, токени кожного агента і пронумеровані кроки."""
+def run_record(run: str, question: str, steps: list[dict]) -> dict:
+    """Один прогін для trajectory.json: підпис (той самий, що в LangSmith), питання, токени агентів, кроки з номерами."""
     return {
+        "run": run,
         "question": question,
         "tokens": tokens_by("agent_name", steps),
         "steps": [{"n": n, **step} for n, step in enumerate(steps, start=1)],

@@ -22,9 +22,10 @@ def actions_file(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_real_env(tmp_path, monkeypatch):
-    """Справжній .env і ключ OpenAI тестам недоступні: жоден тест не може звернутися до моделі."""
+    """Справжній .env і ключі тестам недоступні: жоден тест не може звернутися до моделі чи LangSmith."""
     monkeypatch.setattr(config, "ENV_PATH", tmp_path / ".env")
-    for name in ("OPENAI_API_KEY", "OPENAI_MODEL"):
+    langsmith = ("LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT", "LANGSMITH_ENDPOINT")
+    for name in ("OPENAI_API_KEY", "OPENAI_MODEL", *langsmith):
         # спершу setenv: так monkeypatch запам'ятає змінну і прибере її після тесту, навіть якщо її задасть .env тесту
         monkeypatch.setenv(name, "")
         monkeypatch.delenv(name)

@@ -188,7 +188,7 @@ def build_optimizer(planner: OptimizerNode, executor: OptimizerNode, replanner: 
     builder.add_edge("executor", "replanner")
     builder.add_conditional_edges("replanner", after_replanner, ["executor", END])
 
-    return builder.compile()
+    return builder.compile(name="plan_execute")
 
 
 def optimizer_summary(state: OptimizerState) -> str:

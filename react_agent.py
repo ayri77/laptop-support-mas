@@ -86,7 +86,7 @@ def build_react_agent(
     builder.add_edge("tools", "model")
     # Кроки всередині циклу в базу не пишемо: після обриву агент починає своє завдання заново. Інакше він
     # продовжив би зі старим started_at, і після довгої перерви guard одразу зупинив би його через тайм-аут.
-    return builder.compile(checkpointer=False)
+    return builder.compile(checkpointer=False, name="react")
 
 
 async def run_react_agent(agent: CompiledStateGraph, task: str) -> str:

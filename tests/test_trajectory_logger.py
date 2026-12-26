@@ -230,19 +230,20 @@ class TestTokensBy:
 
 class TestRunRecord:
     def test_question_tokens_and_numbered_steps(self):
-        record = run_record("Вимкни зайве", STEPS)
-        assert set(record) == {"question", "tokens", "steps"}
+        record = run_record("both 26.12 14:47:06", "Вимкни зайве", STEPS)
+        assert set(record) == {"run", "question", "tokens", "steps"}
+        assert record["run"] == "both 26.12 14:47:06"
         assert record["question"] == "Вимкни зайве"
         assert record["tokens"] == tokens_by("agent_name", STEPS)
         assert record["steps"] == [{"n": n, **one} for n, one in enumerate(STEPS, start=1)]
 
     def test_number_goes_first(self):
         # у файлі номер має стояти на початку запису: так журнал легше читати
-        [first, *_] = run_record("питання", STEPS)["steps"]
+        [first, *_] = run_record("прогін", "питання", STEPS)["steps"]
         assert next(iter(first)) == "n"
 
     def test_steps_are_not_changed(self):
-        run_record("питання", STEPS)
+        run_record("прогін", "питання", STEPS)
         assert "n" not in STEPS[0]
 
 
