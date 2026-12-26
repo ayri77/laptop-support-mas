@@ -50,7 +50,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ✅ 26.12 |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ✅ 26.12 |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
-| 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | 🔄 README і `requirements.txt` є; лишилося: посилання на trace, свіжий `crash`/`resume`, `agent_state.db` і `chroma_db/` у git, чиста установка, архів |
+| 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | 🔄 README, `requirements.txt`, публічний trace є; `crash`/`resume` свіжі; лишилося: чиста установка, архів |
 
 ### Крок 1. MCP-сервер — 35 балів
 
