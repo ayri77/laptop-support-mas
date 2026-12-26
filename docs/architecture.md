@@ -48,6 +48,7 @@ flowchart TD
 | `plan`, `current_step` | `optimizer`, копія зі свого стану | для перегляду; поля вимагає завдання |
 | `trajectory` | обгортка `logged` навколо кожного вузла; `input_guard`, `output_guard` і `check_access` — запис, коли спрацювали; `approval_gate` — рішення людини | `run_record` → `trajectory.json` |
 | `pending_actions` | `optimizer` — черга запропонованих дій; `approval_gate` прибирає розглянуту | `approval_gate` |
+| `decided_actions` | `approval_gate`: дії, про які людина вже вирішила | `optimizer`: удруге їх не пропонує |
 | `pending_approval` | `optimizer`, `approval_gate`: чи є ще щось у черзі | `after_agent` |
 
 `messages` і `trajectory` доповнюються: нове значення додається до старого. Решта полів замінюється.

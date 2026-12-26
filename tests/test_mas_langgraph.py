@@ -90,6 +90,7 @@ class TestNewState:
             "trajectory": [],
             "pending_approval": False,
             "pending_actions": [],
+            "decided_actions": [],
         }
 
     def test_lists_are_not_shared(self):
@@ -513,6 +514,17 @@ class TestMakeOptimizerNode:
         update = await self.run(plan=["вимкнути"], current_step=1, step_results=["запропоновано"], proposed=[call])
         assert update["pending_actions"] == [call]
         assert update["pending_approval"] is True
+
+    async def test_same_question_is_not_asked_twice(self):
+        # справжній випадок 26.12, EVAL-06: супервізор тричі викликав оптимізатор, і людину тричі питали про Steam
+        steam, docker = [
+            {"name": "disable_startup_item", "args": {"name": name}, "id": name, "type": "tool_call"}
+            for name in ("Steam", "Docker Desktop")
+        ]
+        state = new_state("Вимкни зайве") | {"decided_actions": [steam]}
+        update = await self.run(state, plan=["вимкнути"], current_step=1, step_results=["ок"], proposed=[steam, docker])
+        assert update["pending_actions"] == [docker]
+        assert "Про Steam користувач уже вирішив" in update["results"][0]
 
     async def test_empty_plan(self):
         update = await self.run(plan=[])

@@ -71,10 +71,16 @@ def add_proposals(earlier: list[dict], new: list[dict]) -> list[dict]:
     return result
 
 
+def undecided(proposed: list[dict], decided: list[dict]) -> list[dict]:
+    """Лишити пропозиції, про які людина в цьому питанні ще не вирішувала. Обидва списки лишаються як були."""
+    seen = {target(call) for call in decided}
+    return [call for call in proposed if target(call) not in seen]
+
+
 # ============================== Рішення людини ==============================
 
 APPROVED = "Користувач погодив дію."
-EDITED = "Користувач виправив дію і погодив її."
+EDITED = "Користувач виправив дію: замість «{old}» погодив «{new}»."  # підставляють через .format
 REJECTED = "Користувач не погодив дію, нічого не змінено."
 
 
@@ -122,13 +128,16 @@ def make_approval_gate(tools: list[BaseTool]) -> Callable[[dict], Awaitable[dict
         call, *rest = state["pending_actions"]
         decision = interrupt(approval_request(call))
         record_step(approval_step(call, decision))
+        decided = [*state["decided_actions"], call]
 
         action = decision.get("action")
         if action == "approve":
             text = f"{APPROVED} {await execute(call)}"
         elif action == "edit":
+            old = call["args"]["name"]
             call = {**call, "args": {**call["args"], **decision["args"]}}
-            text = f"{EDITED} {await execute(call)}"
+            decided.append(call)  # вирішено і про стару назву, і про нову
+            text = f"{EDITED.format(old=old, new=call['args']['name'])} {await execute(call)}"
         else:  # reject, а також незрозуміла відповідь: виконуємо лише те, на що є явна згода
             text = REJECTED
             if decision.get("reason"):
@@ -138,6 +147,7 @@ def make_approval_gate(tools: list[BaseTool]) -> Callable[[dict], Awaitable[dict
             "results": [*state["results"], result_line(call, text)],
             "pending_actions": rest,
             "pending_approval": bool(rest),
+            "decided_actions": decided,
         }
 
     return approval_gate

@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 import config
 from guardrails import TOOL_PERMISSIONS, RateLimiter, clean_text, input_guardrail, output_guardrail
+from hitl import undecided
 from optimizer import (
     Plan,
     ReplanDecision,
@@ -46,7 +47,7 @@ from trajectory_logger import guard_step, logged
 
 
 class MASState(TypedDict):
-    """Спільний стан графа. Перелік полів задає завдання, pending_actions додано нами.
+    """Спільний стан графа. Перелік полів задає завдання, pending_actions і decided_actions додано нами.
 
     Annotated з функцією означає: нове значення додається до старого. Без неї — замінює старе.
     """
@@ -61,6 +62,7 @@ class MASState(TypedDict):
     trajectory: Annotated[list[dict], operator.add]  # журнал кроків усіх агентів (2.6)
     pending_approval: bool  # чекаємо на рішення людини про pending_actions
     pending_actions: list[dict]  # ризикові дії, які запропонував агент: виклики інструментів з name, args та id
+    decided_actions: list[dict]  # дії, про які людина в цьому питанні вже вирішила: удруге не питаємо
 
 
 class RouteDecision(BaseModel):
@@ -92,6 +94,7 @@ def new_state(question: str) -> MASState:
         "trajectory": [],
         "pending_approval": False,
         "pending_actions": [],
+        "decided_actions": [],
     }
 
 
@@ -236,15 +239,21 @@ def make_optimizer_node(optimizer: CompiledStateGraph) -> Node:
     async def node(state: MASState) -> dict:
         """Запустити підграф на завданні з agent_task.
 
-        У спільний стан ідуть підсумок, план, номер кроку і дії, про які треба спитати людину.
+        У спільний стан ідуть підсумок, план, номер кроку і дії, про які треба спитати людину. Супервізор може
+        викликати оптимізатор ще раз, і той знову запропонує те саме: про вирішене людину вдруге не питаємо.
         """
         final = await optimizer.ainvoke(new_task(agent_task(state)))
+        pending = undecided(final["proposed"], state["decided_actions"])
+        summary = optimizer_summary(final)
+        repeated = [call["args"]["name"] for call in final["proposed"] if call not in pending]
+        if repeated:
+            summary += f"\nПро {', '.join(repeated)} користувач уже вирішив, удруге не питаємо."
         return {
-            "results": [*state["results"], f"optimizer: {optimizer_summary(final)}"],
+            "results": [*state["results"], f"optimizer: {summary}"],
             "plan": final["plan"],
             "current_step": final["current_step"],
-            "pending_actions": final["proposed"],
-            "pending_approval": bool(final["proposed"]),
+            "pending_actions": pending,
+            "pending_approval": bool(pending),
         }
 
     return node

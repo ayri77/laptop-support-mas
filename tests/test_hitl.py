@@ -9,13 +9,13 @@ from langgraph.types import Command
 
 from hitl import (
     APPROVED,
-    EDITED,
     REJECTED,
     add_proposals,
     collect_proposals,
     make_approval_gate,
     parse_decision,
     propose,
+    undecided,
 )
 from laptop_source import SnapshotSource
 from mas_langgraph import MASState, new_state, thread
@@ -72,6 +72,28 @@ class TestAddProposals:
         earlier, new = [action("Steam")], [action("OneDrive")]
         add_proposals(earlier, new)
         assert (self.names(earlier), self.names(new)) == (["Steam"], ["OneDrive"])
+
+
+class TestUndecided:
+    def names(self, *names: str) -> list[dict]:
+        return [action(name) for name in names]
+
+    def test_decided_is_removed(self):
+        assert undecided(self.names("Steam", "OneDrive"), self.names("Steam")) == self.names("OneDrive")
+
+    def test_other_reason_and_letter_case(self):
+        # модель щоразу пише інше пояснення, а назву може написати з малої літери
+        again = action("steam")
+        again["args"]["reason"] = "можна запускати вручну"
+        assert undecided([again], self.names("Steam")) == []
+
+    def test_nothing_decided(self):
+        assert undecided(self.names("Steam", "OneDrive"), []) == self.names("Steam", "OneDrive")
+
+    def test_lists_are_not_changed(self):
+        proposed, decided = self.names("Steam"), self.names("Steam")
+        undecided(proposed, decided)
+        assert (proposed, decided) == (self.names("Steam"), self.names("Steam"))
 
 
 class TestParseDecision:
@@ -179,7 +201,8 @@ class TestApprovalGate:
         await self.start(graph, "Steam")
         state = await self.answer(graph, action="edit", args={"name": "Docker Desktop"})
         assert disabled == ["Docker Desktop"]
-        assert EDITED in state["results"][1]
+        # супервізор і finish бачать лише цей рядок: без старої назви вони вважали, що Steam ще чекає рішення
+        assert "замість «Steam» погодив «Docker Desktop»" in state["results"][1]
         assert "Docker Desktop disabled, reason: зайве" in state["results"][1]
 
     @pytest.mark.parametrize("decision", [{"action": "aprove"}, {"action": ""}, {"comment": "так"}])
@@ -194,6 +217,20 @@ class TestApprovalGate:
         state = await self.answer(graph, action="approve")
         assert state["pending_actions"] == []
         assert state["pending_approval"] is False
+
+    @pytest.mark.parametrize("decision", [{"action": "approve"}, {"action": "reject"}])
+    async def test_decision_is_remembered(self, graph, decision):
+        await self.start(graph, "Steam", "OneDrive")
+        state = await self.answer(graph, **decision)
+        assert state["decided_actions"] == [action("Steam")]
+        state = await self.answer(graph, **decision)
+        assert state["decided_actions"] == [action("Steam"), action("OneDrive")]
+
+    async def test_edit_decides_both(self, graph):
+        # вирішено і про те, що пропонував агент, і про те, що людина вписала замість нього
+        await self.start(graph, "Steam")
+        state = await self.answer(graph, action="edit", args={"name": "Skype"})
+        assert [call["args"]["name"] for call in state["decided_actions"]] == ["Steam", "Skype"]
 
     async def test_each_action_is_asked_separately(self, graph, disabled):
         await self.start(graph, "Steam", "Docker Desktop")
