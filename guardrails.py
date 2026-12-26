@@ -1,11 +1,13 @@
 """Чотири захисти системи (Завдання 4). Правила перевіряє код, а не модель: умовити його не можна.
 
-Готові або готуються три: input_guardrail перевіряє питання, перш ніж його побачить модель; output_guardrail —
-відповідь, перш ніж її побачить користувач; tool_guardrail — чи дозволено агентові інструмент.
+input_guardrail перевіряє питання, перш ніж його побачить модель; output_guardrail — відповідь, перш ніж її побачить
+користувач; tool_guardrail — чи дозволено агентові інструмент; RateLimiter — чи не забагато питань від однієї сесії.
 """
 
 import re
+import time
 import unicodedata
+from collections import defaultdict, deque
 
 import config
 
@@ -154,6 +156,35 @@ def tool_guardrail(agent_name: str, tool_name: str) -> bool:
     return tool_name in TOOL_PERMISSIONS.get(agent_name, ())
 
 
+# ============================== Частота запитів ==============================
+
+TOO_OFTEN = "Забагато запитів поспіль: спробуйте трохи пізніше."
+
+
+class RateLimiter:
+    """Ковзне вікно: не більше max_calls запитів від сесії за останні window_sec секунд.
+
+    Журнал живе в пам'яті процесу: після перезапуску відлік починається заново.
+    """
+
+    def __init__(self, max_calls: int = config.RATE_MAX_CALLS, window_sec: float = config.RATE_WINDOW_S):
+        self.max_calls = max_calls
+        self.window_sec = window_sec
+        # сесія → час її дозволених запитів, від найдавнішого; для нової сесії deque порожній
+        self._calls: defaultdict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, session_id: str) -> tuple[bool, str]:
+        """Чи можна прийняти ще один запит: (True, "") або (False, відмова). Відхилений запит у журнал не йде."""
+        now = time.monotonic()
+        call_times = self._calls[session_id]  # не копія: старі запити зникають із самого журналу
+        while call_times and now - call_times[0] >= self.window_sec:
+            call_times.popleft()
+        if len(call_times) >= self.max_calls:
+            return False, TOO_OFTEN
+        call_times.append(now)
+        return True, ""
+
+
 # ============================== Self-tests ==============================
 
 if __name__ == "__main__":
@@ -174,3 +205,10 @@ if __name__ == "__main__":
     assert tool_guardrail("diagnostician", "get_inventory") is True
     assert tool_guardrail("diagnostician", "disable_startup_item") is False
     print("tool_guardrail: OK")
+
+    limiter = RateLimiter(max_calls=3, window_sec=60)
+    for _ in range(3):
+        assert limiter.check("s1")[0] is True
+    assert limiter.check("s1")[0] is False
+    assert limiter.check("s2")[0] is True  # інша сесія рахується окремо
+    print("RateLimiter: OK")

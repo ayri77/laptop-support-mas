@@ -1,6 +1,7 @@
 """Тести захистів: що блокується, а головне — що чесні питання проходять."""
 
 import json
+import time
 
 import pytest
 
@@ -12,7 +13,9 @@ from guardrails import (
     PII_PATTERNS,
     SUSPICIOUS,
     TOO_LONG,
+    TOO_OFTEN,
     TOOL_PERMISSIONS,
+    RateLimiter,
     clean_text,
     has_injection,
     input_guardrail,
@@ -264,3 +267,63 @@ class TestToolGuardrail:
 
     def test_part_of_name_is_not_enough(self):
         assert tool_guardrail("researcher", "search") is False
+
+
+class TestRateLimiter:
+    @pytest.fixture
+    def at(self, monkeypatch):
+        """at(limiter, 30) — запит на 30-й секунді. Годинник підробний, чекати не треба."""
+
+        def ask(limiter: RateLimiter, second: float, session: str = "s1") -> bool:
+            monkeypatch.setattr(time, "monotonic", lambda: 1000 + second)
+            return limiter.check(session)[0]
+
+        return ask
+
+    def test_answers(self):
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        assert limiter.check("s1") == (True, "")
+        assert limiter.check("s1") == (False, TOO_OFTEN)
+
+    def test_limit(self, at):
+        limiter = RateLimiter(max_calls=3, window_sec=60)
+        assert [at(limiter, second) for second in (0, 1, 2, 3)] == [True, True, True, False]
+
+    def test_sessions_are_separate(self, at):
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        assert at(limiter, 0, "s1") is True
+        assert at(limiter, 1, "s2") is True
+        assert at(limiter, 2, "s1") is False
+
+    def test_window_slides(self, at):
+        # на 61-й секунді з вікна вийшов лише перший запит, тож звільнилося рівно одне місце
+        limiter = RateLimiter(max_calls=3, window_sec=60)
+        assert [at(limiter, second) for second in (0, 30, 50)] == [True, True, True]
+        assert at(limiter, 59) is False
+        assert at(limiter, 61) is True
+        assert at(limiter, 62) is False
+        assert at(limiter, 91) is True
+
+    def test_long_pause_frees_everything(self, at):
+        limiter = RateLimiter(max_calls=3, window_sec=60)
+        assert [at(limiter, second) for second in (0, 1, 2)] == [True, True, True]
+        assert [at(limiter, second) for second in (200, 201, 202, 203)] == [True, True, True, False]
+
+    def test_refused_is_not_counted(self, at):
+        # інакше той, хто наполегливо повторює, не дочекався б дозволу ніколи
+        limiter = RateLimiter(max_calls=1, window_sec=60)
+        assert at(limiter, 0) is True
+        assert not any(at(limiter, second) for second in range(10, 60, 10))
+        assert at(limiter, 61) is True
+
+    def test_default_limits(self, at):
+        limiter = RateLimiter()
+        assert all(at(limiter, 0) for _ in range(config.RATE_MAX_CALLS))
+        assert at(limiter, config.RATE_WINDOW_S - 1) is False
+        assert at(limiter, config.RATE_WINDOW_S + 1) is True
+
+    def test_old_calls_are_forgotten(self, at):
+        # по запиту на годину: щоразу у вікні лише останній, решту зберігати ні до чого
+        limiter = RateLimiter(max_calls=3, window_sec=60)
+        assert all(at(limiter, hour * 3600) for hour in range(5))
+        assert len(limiter._calls["s1"]) == 1
