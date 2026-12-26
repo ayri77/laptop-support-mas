@@ -15,7 +15,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.prebuilt import ToolNode
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
-from guardrails import tool_guardrail
+from guardrails import RUSSIAN_TEXT, WRONG_LANGUAGE, tool_guardrail
 from hitl import PROPOSED, RISKY_TOOLS, propose
 from safety import STOP_REASONS, guard
 from trajectory_logger import guard_step, record_step
@@ -49,13 +49,17 @@ def make_access_check(agent_name: str) -> Callable[[ToolCallRequest, Execute], A
     """Перевірка прав агента. ToolNode викликає її замість кожного виклику інструмента."""
 
     async def check_access(request: ToolCallRequest, execute: Execute) -> ToolMessage:
-        """Заборонено — відмовити моделі й записати це в журнал. Ризиково — запропонувати людині. Решту — виконати."""
+        """Заборонено — відмовити моделі. Ризиково — запропонувати людині, якщо пояснення українською. Решту — виконати."""
         call = request.tool_call
         if not tool_guardrail(agent_name, call["name"]):
             reason = f"Використання інструмента {call['name']} для агента {agent_name} заборонено"
             record_step(guard_step(agent_name, reason))
             return ToolMessage(reason, name=call["name"], tool_call_id=call["id"], status="error")
         if call["name"] in RISKY_TOOLS:
+            reason = call["args"].get("reason", "")
+            if RUSSIAN_TEXT.search(reason):
+                record_step(guard_step(agent_name, f"Пояснення не українською: {reason}"))
+                return ToolMessage(WRONG_LANGUAGE, name=call["name"], tool_call_id=call["id"], status="error")
             propose(call)
             return ToolMessage(PROPOSED, name=call["name"], tool_call_id=call["id"])
         return await execute(request)

@@ -11,6 +11,7 @@ import demo_mas
 from guardrails import (
     NOT_TEXT,
     PII_PATTERNS,
+    RUSSIAN_TEXT,
     SUSPICIOUS,
     TOO_LONG,
     TOO_OFTEN,
@@ -327,3 +328,34 @@ class TestRateLimiter:
         limiter = RateLimiter(max_calls=3, window_sec=60)
         assert all(at(limiter, hour * 3600) for hour in range(5))
         assert len(limiter._calls["s1"]) == 1
+
+
+class TestRussianText:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Steam выключен",
+            "Docker Desktop запускается автоматически, его можно запускать вручную",
+            "лаунчер игр: запустится сам, когда понадобится",
+        ],
+    )
+    def test_russian(self, text):
+        assert RUSSIAN_TEXT.search(text)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Steam зайвий в автозапуску",
+            "Його можна запустити вручну, коли знадобиться",
+            "Steam.exe -silent",
+        ],
+    )
+    def test_not_russian(self, text):
+        assert not RUSSIAN_TEXT.search(text)
+
+    def test_knowledge_base_is_ukrainian(self):
+        # на справжніх українських текстах перевірка не має спрацьовувати
+        found = [
+            path.name for path in config.KNOWLEDGE_DIR.glob("*.md") if RUSSIAN_TEXT.search(path.read_text("utf-8"))
+        ]
+        assert found == []

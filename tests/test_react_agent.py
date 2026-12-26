@@ -10,6 +10,7 @@ from langgraph.graph import END
 from langgraph.prebuilt.tool_node import ToolCallRequest
 
 import config
+from guardrails import WRONG_LANGUAGE
 from hitl import PROPOSED, collect_proposals
 from react_agent import ReactState, after_guard, build_react_agent, make_access_check
 from trajectory_logger import record_steps
@@ -191,3 +192,50 @@ class TestRiskyAction:
         done, proposed, _ = await self.run("Steam", "Docker Desktop")
         assert done == []
         assert [call["args"]["name"] for call in proposed] == ["Steam", "Docker Desktop"]
+
+
+class TestReasonLanguage:
+    """Пояснення ризикової дії читає людина: російською воно до неї не доходить, модель пише його ще раз."""
+
+    # початок справжнього тексту з прогону evals 26.12: російських літер у ньому немає, видають лише слова
+    RUSSIAN = "Docker Desktop запускается автоматически при входе; отключив автозапуск, его можно запускать вручную"
+    UKRAINIAN = "Docker Desktop запускається під час входу; за потреби його можна запустити вручну"
+
+    async def run(self, *reasons: str):
+        """Модель викликає інструмент із кожним поясненням по черзі, а тоді відповідає."""
+
+        @tool
+        async def disable_startup_item(name: str, reason: str) -> str:
+            """Вимкнути програму."""
+            raise AssertionError("без згоди людини інструмент не виконується")
+
+        answers = [
+            AIMessage("", tool_calls=[{"name": "disable_startup_item", "args": args, "id": f"id-{n}"}])
+            for n, args in enumerate({"name": "Docker Desktop", "reason": reason} for reason in reasons)
+        ]
+        agent = build_react_agent(ScriptedModel(*answers, AIMessage("ок")), [disable_startup_item], "п", "optimizer")
+        with collect_proposals() as proposed, record_steps("optimizer") as steps:
+            state = await agent.ainvoke(start())
+        return proposed, [m for m in state["messages"] if isinstance(m, ToolMessage)], steps
+
+    async def test_russian_is_not_proposed(self):
+        proposed, [answer], _ = await self.run(self.RUSSIAN)
+        assert proposed == []
+        assert (answer.text, answer.status) == (WRONG_LANGUAGE, "error")
+        assert (answer.name, answer.tool_call_id) == ("disable_startup_item", "id-0")
+
+    async def test_russian_is_in_the_journal(self):
+        _, _, steps = await self.run(self.RUSSIAN)
+        [step] = [step for step in steps if step["type"] == "guard"]
+        assert step["agent_name"] == "optimizer"
+        assert self.RUSSIAN in step["reason"]
+
+    async def test_corrected_reason_is_proposed_once(self):
+        [call], answers, _ = await self.run(self.RUSSIAN, self.UKRAINIAN)
+        assert call["args"]["reason"] == self.UKRAINIAN
+        assert [answer.text for answer in answers] == [WRONG_LANGUAGE, PROPOSED]
+
+    async def test_ukrainian_is_proposed(self):
+        [_], [answer], steps = await self.run(self.UKRAINIAN)
+        assert answer.text == PROPOSED
+        assert [step for step in steps if step["type"] == "guard"] == []

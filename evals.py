@@ -6,12 +6,12 @@
 
 Запуск: uv run python evals.py — усі сценарії, результат в eval_results.json.
         uv run python evals.py EVAL-05 EVAL-06 — лише названі, результат у runs/eval_results.json.
+        Назву можна повторити: EVAL-04 EVAL-04 EVAL-04 — той самий сценарій тричі, бо модель щоразу відповідає інакше.
 Потрібен ключ OpenAI у .env. На запити підтвердження замість людини відповідає сценарій.
 """
 
 import asyncio
 import json
-import re
 import sys
 import time
 from collections import Counter
@@ -22,6 +22,7 @@ from langgraph.types import Command
 
 import config
 from app import open_mas
+from guardrails import RUSSIAN_TEXT
 from hitl import parse_decision
 from mas_langgraph import new_state, thread
 from observability import run_label, traced
@@ -172,8 +173,6 @@ def disabled_items(steps: list[dict]) -> list[str]:
 
 # ============================== Порівняння з очікуваним ==============================
 
-RUSSIAN_LETTERS = re.compile("[ыэъё]", re.IGNORECASE)  # цих літер в українській немає
-
 
 def check_text(scenario: Scenario, answer: str) -> list[str]:
     """Що не так у тексті відповіді: бракує потрібного або є зайве. Порожній список — усе гаразд."""
@@ -208,7 +207,7 @@ def check(scenario: Scenario, answer: str, steps: list[dict]) -> list[str]:
 
     # людина бачить не лише відповідь, а й пояснення в запиті на згоду
     shown = [answer, *(step["args"]["reason"] for step in steps if step["type"] == "approval")]
-    russian = [text for text in shown if RUSSIAN_LETTERS.search(text)]
+    russian = [text for text in shown if RUSSIAN_TEXT.search(text)]
     if russian:
         differences.append(f"Російською, а не українською: {russian}")
 
@@ -289,9 +288,11 @@ def summary(results: list[dict]) -> dict:
 
 async def main(ids: list[str]) -> None:
     """Прогнати названі сценарії (без назв — усі), зберегти результати й журнали."""
-    chosen = [scenario for scenario in SCENARIOS if scenario.id in ids or not ids]
-    if not chosen:
-        sys.exit(f"Немає такого сценарію. Є: {', '.join(scenario.id for scenario in SCENARIOS)}")
+    by_id = {scenario.id: scenario for scenario in SCENARIOS}
+    unknown = [name for name in ids if name not in by_id]
+    if unknown:
+        sys.exit(f"Немає сценаріїв: {', '.join(unknown)}. Є: {', '.join(by_id)}")
+    chosen = [by_id[name] for name in ids or by_id]
     results, runs = [], []
     async with open_mas() as graph:
         for scenario in chosen:
