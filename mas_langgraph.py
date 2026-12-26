@@ -19,7 +19,7 @@ from mcp import ClientSession
 from pydantic import BaseModel, Field
 
 import config
-from guardrails import clean_text, input_guardrail, output_guardrail
+from guardrails import TOOL_PERMISSIONS, clean_text, input_guardrail, output_guardrail
 from optimizer import (
     Plan,
     ReplanDecision,
@@ -159,11 +159,6 @@ def route(state: MASState) -> str:
 # Вузол графа: отримує стан, повертає лише змінені поля.
 Node = Callable[[MASState], Awaitable[dict]]
 
-# Кожен агент отримує лише свої інструменти: чого немає в списку, того він викликати не може.
-DIAGNOSTICIAN_TOOLS = ("get_inventory", "get_resource_metrics", "compare_snapshots")
-RESEARCHER_TOOLS = ("search_knowledge",)
-OPTIMIZER_TOOLS = ("get_inventory", "search_knowledge", "disable_startup_item")
-
 
 def pick_tools(tools: list[BaseTool], names: tuple[str, ...]) -> list[BaseTool]:
     """Вибрати інструменти за назвами. Якщо якогось немає — ValueError з його назвою."""
@@ -200,13 +195,13 @@ def make_agent_node(name: str, agent: CompiledStateGraph) -> Node:
 def make_diagnostician(llm: BaseChatModel, tools: list[BaseTool], data_summary: str) -> Node:
     """Діагност: ReAct-цикл зі своїми інструментами, промптом і зведенням, за які дні є дані."""
     prompt = DIAGNOSTICIAN_PROMPT.format(data_summary=data_summary, now=f"{config.now():%Y-%m-%d %H:%M}")
-    agent = build_react_agent(llm, pick_tools(tools, DIAGNOSTICIAN_TOOLS), prompt)
+    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["diagnostician"]), prompt)
     return make_agent_node("diagnostician", agent)
 
 
 def make_researcher(llm: BaseChatModel, tools: list[BaseTool]) -> Node:
     """Довідковий агент: сам обирає, що шукати в базі знань, і за потреби шукає ще раз."""
-    agent = build_react_agent(llm, pick_tools(tools, RESEARCHER_TOOLS), RESEARCHER_PROMPT)
+    agent = build_react_agent(llm, pick_tools(tools, TOOL_PERMISSIONS["researcher"]), RESEARCHER_PROMPT)
     return make_agent_node("researcher", agent)
 
 
@@ -238,7 +233,7 @@ def make_optimizer_node(optimizer: CompiledStateGraph) -> Node:
 
 def make_optimizer(llm: BaseChatModel, tools: list[BaseTool], protected: str) -> Node:
     """Оптимізатор: Plan-and-Execute. protected — текст ресурсу laptop://protected-startup."""
-    own_tools = pick_tools(tools, OPTIMIZER_TOOLS)
+    own_tools = pick_tools(tools, TOOL_PERMISSIONS["optimizer"])
     now = f"{config.now():%Y-%m-%d %H:%M}"
     menu = tools_menu(own_tools)
     # with_structured_output: модель відповідає не текстом, а готовим об'єктом Plan чи ReplanDecision

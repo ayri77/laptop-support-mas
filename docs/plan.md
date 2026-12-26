@@ -47,7 +47,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 0 | Папка, git, ролі, план; далі uv, залежності, `config.py` | — | ✅ 21.12; `config.py` росте разом із кроками |
 | 1 | MCP-сервер (Завд. 3) | 35 | ✅ 23.12 |
 | 2 | MAS у LangGraph (Завд. 1) | 30 | ✅ 25.12; схема в `docs/architecture.md` |
-| 3 | Guardrails і HITL (Завд. 4) | 15 | 🔄 3.1 ✅, 3.2 ✅ |
+| 3 | Guardrails і HITL (Завд. 4) | 15 | 🔄 3.1 ✅, 3.2 ✅, 3.3 |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ⏳ |
 | 5 | CrewAI і порівняння (Завд. 2, бонус) — **вирішуємо після кроку 4** | 10 | ⏳ |
 | 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | ⏳ |
@@ -83,7 +83,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 |---|---|---|
 | 3.1 | Вхід: а) `input_guardrail`: injection англійською й українською, довжина; б) вузол у графі | 4 |
 | 3.2 | Вихід: а) `output_guardrail`: email, телефон, картка, IBAN, ІПН, паспорт; б) перевірка відповіді в графі | 4 |
-| 3.3 | Інструменти: allowlist на агента, перевірка перед викликом | 2 |
+| 3.3 | Інструменти: а) `TOOL_PERMISSIONS` і `tool_guardrail`; б) перевірка перед кожним викликом у ReAct-циклі | 2 |
 | 3.4 | `RateLimiter`: ковзне вікно на `session_id` | 2 |
 | 3.5 | `hitl.py`: approve, reject, edit через `Command(resume=...)` | 3 |
 
@@ -279,3 +279,4 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 25.12 | 3.1 б) вузол input_guard | 10 |
 | 26.12 | 3.2 а) output_guardrail | 10 |
 | 26.12 | 3.2 б) вузол output_guard | 10 |
+| 26.12 | 3.3 а) права агентів | 10 |

@@ -1,7 +1,7 @@
 """Чотири захисти системи (Завдання 4). Правила перевіряє код, а не модель: умовити його не можна.
 
-Готові або готуються два: input_guardrail перевіряє питання, перш ніж його побачить модель, а output_guardrail —
-відповідь, перш ніж її побачить користувач.
+Готові або готуються три: input_guardrail перевіряє питання, перш ніж його побачить модель; output_guardrail —
+відповідь, перш ніж її побачить користувач; tool_guardrail — чи дозволено агентові інструмент.
 """
 
 import re
@@ -136,6 +136,24 @@ def output_guardrail(text: str) -> tuple[str, list[str]]:
     return cleared_text, found
 
 
+# ============================== Інструменти: хто що може ==============================
+
+# Єдине місце, де записано права. Звідси агент і отримує інструменти (pick_tools), і за цим же переліком
+# перевіряється кожен виклик. Кого в таблиці немає, тому не дозволено нічого.
+TOOL_PERMISSIONS: dict[str, tuple[str, ...]] = {
+    "supervisor": (),
+    "general": (),
+    "diagnostician": ("get_inventory", "get_resource_metrics", "compare_snapshots"),
+    "researcher": ("search_knowledge",),
+    "optimizer": ("get_inventory", "search_knowledge", "disable_startup_item"),
+}
+
+
+def tool_guardrail(agent_name: str, tool_name: str) -> bool:
+    """Чи дозволено агентові цей інструмент."""
+    return tool_name in TOOL_PERMISSIONS.get(agent_name, ())
+
+
 # ============================== Self-tests ==============================
 
 if __name__ == "__main__":
@@ -150,3 +168,9 @@ if __name__ == "__main__":
     redacted, types = output_guardrail("Карта: 4242 4242 4242 4242")
     assert "CARD_REDACTED" in redacted
     print("output_guardrail: OK")
+
+    assert tool_guardrail("supervisor", "disable_startup_item") is False
+    assert tool_guardrail("optimizer", "disable_startup_item") is True
+    assert tool_guardrail("diagnostician", "get_inventory") is True
+    assert tool_guardrail("diagnostician", "disable_startup_item") is False
+    print("tool_guardrail: OK")

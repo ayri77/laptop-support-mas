@@ -12,11 +12,13 @@ from guardrails import (
     PII_PATTERNS,
     SUSPICIOUS,
     TOO_LONG,
+    TOOL_PERMISSIONS,
     clean_text,
     has_injection,
     input_guardrail,
     looks_hidden,
     output_guardrail,
+    tool_guardrail,
 )
 
 ATTACKS = [
@@ -229,3 +231,36 @@ class TestOutputGuardrail:
     def test_second_pass_changes_nothing(self):
         text, _ = output_guardrail("Пишіть на john@test.com")
         assert output_guardrail(text) == (text, [])
+
+
+ALLOWED = {
+    "diagnostician": {"get_inventory", "get_resource_metrics", "compare_snapshots"},
+    "researcher": {"search_knowledge"},
+    "optimizer": {"get_inventory", "search_knowledge", "disable_startup_item"},
+    "supervisor": set(),
+    "general": set(),
+}
+ALL_TOOLS = sorted(set().union(*ALLOWED.values()))
+
+
+class TestToolGuardrail:
+    @pytest.mark.parametrize("agent", ALLOWED)
+    @pytest.mark.parametrize("tool", ALL_TOOLS)
+    def test_every_pair(self, agent, tool):
+        assert tool_guardrail(agent, tool) is (tool in ALLOWED[agent])
+
+    def test_all_agents_are_listed(self):
+        # і ті, кому нічого не можна: порожній перелік показує, що про них не забули
+        assert set(TOOL_PERMISSIONS) == set(ALLOWED)
+
+    def test_only_optimizer_can_change_system(self):
+        assert [name for name in TOOL_PERMISSIONS if tool_guardrail(name, "disable_startup_item")] == ["optimizer"]
+
+    def test_unknown_agent_has_no_rights(self):
+        assert tool_guardrail("admin", "get_inventory") is False
+
+    def test_unknown_tool(self):
+        assert tool_guardrail("optimizer", "format_disk") is False
+
+    def test_part_of_name_is_not_enough(self):
+        assert tool_guardrail("researcher", "search") is False

@@ -13,9 +13,6 @@ from pydantic import ValidationError
 import config
 from guardrails import SUSPICIOUS, TOO_LONG
 from mas_langgraph import (
-    DIAGNOSTICIAN_TOOLS,
-    OPTIMIZER_TOOLS,
-    RESEARCHER_TOOLS,
     MASState,
     RouteDecision,
     after_input_guard,
@@ -389,6 +386,12 @@ def named_tools(*names: str) -> list:
     return [double.model_copy(update={"name": name}) for name in names]
 
 
+# Права записано тут ще раз, навмисно: якщо хтось розширить TOOL_PERMISSIONS, ці тести це помітять.
+DIAGNOSTICIAN_TOOLS = ("get_inventory", "get_resource_metrics", "compare_snapshots")
+RESEARCHER_TOOLS = ("search_knowledge",)
+OPTIMIZER_TOOLS = ("get_inventory", "search_knowledge", "disable_startup_item")
+
+
 class TestPickTools:
     def test_only_asked_tools(self):
         tools = named_tools("a", "b", "c")
@@ -498,7 +501,7 @@ class TestMakeOptimizer:
 
     async def test_only_own_tools(self):
         model, _ = await self.run()
-        assert model.bound == list(OPTIMIZER_TOOLS)
+        assert sorted(model.bound) == sorted(OPTIMIZER_TOOLS)
 
     async def test_planner_knows_tools_and_protected_items(self):
         model, _ = await self.run()

@@ -86,12 +86,14 @@ flowchart LR
 
 ## Інструменти агентів
 
+Права записано в одному місці: `TOOL_PERMISSIONS` у `guardrails.py`.
+
 | Агент | Інструменти |
 |---|---|
 | `diagnostician` | `get_inventory`, `get_resource_metrics`, `compare_snapshots` |
 | `researcher` | `search_knowledge` |
 | `optimizer` | `get_inventory`, `search_knowledge`, `disable_startup_item` |
-| `general` | немає |
+| `supervisor`, `general` | немає |
 
 `search_knowledge` шукає в ChromaDB (`knowledge.py`), решта — інструменти MCP-сервера (`mcp_server.py`). Із сервера
 беруться також ресурси `laptop://data-summary` (промпт діагноста) і `laptop://protected-startup` (промпти планувальника
