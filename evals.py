@@ -3,12 +3,29 @@
 Тести в tests/ перевіряють код, і модель там підроблена. Тут навпаки: модель справжня, а код перевіряє, що вона
 зробила. Модель щоразу пише інакше, тому порівнюємо не весь текст, а факти: хто працював, які інструменти
 викликано, що вимкнено і чи є у відповіді головне.
+
+Запуск: uv run python evals.py — усі сценарії, результат в eval_results.json.
+        uv run python evals.py EVAL-05 EVAL-06 — лише названі, результат у runs/eval_results.json.
+Потрібен ключ OpenAI у .env. На запити підтвердження замість людини відповідає сценарій.
 """
 
+import asyncio
 import json
 import re
+import sys
+import time
 from collections import Counter
 from dataclasses import dataclass, field
+
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command
+
+import config
+from app import open_mas
+from hitl import parse_decision
+from mas_langgraph import new_state, thread
+from observability import run_label, traced
+from trajectory_logger import run_record, save_trajectory, tokens_by
 
 # ============================== Сценарії ==============================
 
@@ -196,3 +213,102 @@ def check(scenario: Scenario, answer: str, steps: list[dict]) -> list[str]:
         differences.append(f"Російською, а не українською: {russian}")
 
     return differences + check_text(scenario, answer)
+
+
+# ============================== Прогін одного сценарію ==============================
+
+
+def human_answer(scenario: Scenario, request: dict) -> dict:
+    """Рішення замість людини: що сценарій каже про елемент із запиту. Про елемент, якого в human немає, — «ні»."""
+    return parse_decision(scenario.human.get(request["args"]["name"], "ні"))
+
+
+async def play(graph: CompiledStateGraph, scenario: Scenario, run_config: dict) -> dict:
+    """Поставити питання сценарію й довести граф до кінця, відповідаючи на кожну паузу. Повертає останній стан."""
+    state = await graph.ainvoke(new_state(scenario.query), run_config)
+    while state.get("__interrupt__"):
+        answer = human_answer(scenario, state["__interrupt__"][0].value)
+        state = await graph.ainvoke(Command(resume=answer), run_config)
+    return state
+
+
+async def run_scenario(graph: CompiledStateGraph, scenario: Scenario) -> tuple[dict, dict]:
+    """Один сценарій від чистого аркуша: рядок для eval_results.json і повний журнал прогону."""
+    await graph.checkpointer.adelete_thread(scenario.id)
+    config.ACTIONS_PATH.unlink(missing_ok=True)
+    label = run_label(scenario.id)
+    print(f"{label:<24}", end=" ", flush=True)
+
+    answer, errors = "", []
+    started = time.perf_counter()
+    try:
+        state = await play(graph, scenario, traced(thread(scenario.id), label, "eval", scenario.kind))
+        answer = state["messages"][-1].text
+    except Exception as error:  # noqa: BLE001 — один зламаний сценарій не має зупинити решту
+        errors = [f"Прогін обірвався: {type(error).__name__}: {error}"]
+    latency_ms = round((time.perf_counter() - started) * 1000)
+
+    # журнал беремо з бази: після обриву там лишилися кроки, які встигли виконатися
+    steps = (await graph.aget_state(thread(scenario.id))).values.get("trajectory", [])
+    differences = errors or check(scenario, answer, steps)
+    result = {
+        "scenario_id": scenario.id,
+        "kind": scenario.kind,
+        "run": label,
+        "query": scenario.query,
+        "expected_behavior": scenario.expected_behavior,
+        "actual": answer,
+        "result": "fail" if differences else "pass",
+        "differences": differences,
+        "latency_ms": latency_ms,
+        "tokens": sum(row["input_tokens"] + row["output_tokens"] for row in tokens_by("agent_name", steps).values()),
+        "agents_used": agents_used(steps),
+        "tools_called": tools_called(steps),
+        "asked": asked_items(steps),
+        "disabled": disabled_items(steps),
+    }
+    print(f"{result['result']:<6}{latency_ms / 1000:>6.1f} с{result['tokens']:>8} токенів")
+    for line in differences:
+        print(f"    - {line}")
+    return result, run_record(label, scenario.query, steps)
+
+
+# ============================== Усі сценарії ==============================
+
+
+def summary(results: list[dict]) -> dict:
+    """Вміст eval_results.json: частка пройдених і рядок про кожен сценарій."""
+    passed = sum(result["result"] == "pass" for result in results)
+    return {
+        "passed": passed,
+        "total": len(results),
+        "pass_rate": round(passed / len(results), 2),
+        "scenarios": results,
+    }
+
+
+async def main(ids: list[str]) -> None:
+    """Прогнати названі сценарії (без назв — усі), зберегти результати й журнали."""
+    chosen = [scenario for scenario in SCENARIOS if scenario.id in ids or not ids]
+    if not chosen:
+        sys.exit(f"Немає такого сценарію. Є: {', '.join(scenario.id for scenario in SCENARIOS)}")
+    results, runs = [], []
+    async with open_mas() as graph:
+        for scenario in chosen:
+            result, run = await run_scenario(graph, scenario)
+            results.append(result)
+            runs.append(run)
+
+    config.RUNS_DIR.mkdir(exist_ok=True)
+    save_trajectory(runs, config.RUNS_DIR / "evals.json")
+    report = summary(results)
+    # частковий прогін не має затерти повний
+    path = config.RUNS_DIR / config.EVAL_RESULTS_PATH.name if ids else config.EVAL_RESULTS_PATH
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"\nПройдено {report['passed']} з {report['total']}. Результати: {path.relative_to(config.PROJECT_DIR)}")
+
+
+if __name__ == "__main__":
+    # консоль Windows не завжди в UTF-8, а відповіді українською
+    sys.stdout.reconfigure(encoding="utf-8")
+    asyncio.run(main(sys.argv[1:]))

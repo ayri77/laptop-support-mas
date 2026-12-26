@@ -15,34 +15,16 @@
 import asyncio
 import os
 import sys
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 
 from langchain_core.messages import AIMessage, ToolMessage
-from langchain_mcp_adapters.resources import get_mcp_resource
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
 import config
-from hitl import make_approval_gate, parse_decision
-from knowledge import search_knowledge
-from llm import make_llm
-from mas_langgraph import (
-    build_graph,
-    graph_input,
-    make_decide,
-    make_diagnostician,
-    make_finish,
-    make_general,
-    make_optimizer,
-    make_researcher,
-    new_state,
-    thread,
-)
-from mcp_client import laptop_session
-from observability import flush_tracing, run_label, setup_tracing, traced
+from app import open_mas
+from hitl import parse_decision
+from mas_langgraph import graph_input, new_state, thread
+from observability import run_label, traced
 from trajectory_logger import run_record, save_trajectory, tokens_by
 
 # Готові питання. Назва — кого на ньому очікуємо побачити; обирає агента все одно супервізор.
@@ -134,28 +116,6 @@ def route_of(steps: list[dict]) -> str:
     return " → ".join(names)
 
 
-@asynccontextmanager
-async def open_mas() -> AsyncIterator[CompiledStateGraph]:
-    """Уся система: MCP-сервер, база стану й граф. Після блоку with сервер зупинено, базу закрито, трейси надіслано."""
-    llm = make_llm()
-    if setup_tracing():
-        print("Трасування LangSmith увімкнено")
-    async with laptop_session() as session, AsyncSqliteSaver.from_conn_string(str(config.AGENT_STATE_PATH)) as saver:
-        await saver.setup()  # таблиці: у новій базі їх ще немає
-        laptop_tools = await load_mcp_tools(session)
-        tools = [*laptop_tools, search_knowledge]
-        [summary] = await get_mcp_resource(session, "laptop://data-summary")
-        [protected] = await get_mcp_resource(session, "laptop://protected-startup")
-        agents = {
-            "diagnostician": make_diagnostician(llm, tools, summary.as_string()),
-            "researcher": make_researcher(llm, tools),
-            "optimizer": make_optimizer(llm, tools, protected.as_string()),
-            "general": make_general(llm),
-        }
-        yield build_graph(make_decide(llm), agents, make_approval_gate(laptop_tools), make_finish(llm, session), saver)
-    flush_tracing()
-
-
 async def ask(
     graph: CompiledStateGraph, thread_id: str, question: str, resume: bool = False, crash: CrashAfterStep | None = None
 ) -> dict | None:
@@ -215,7 +175,7 @@ async def ask_one(thread_id: str, question: str, resume: bool = False, crash: Cr
         run = await ask(graph, thread_id, question, resume, crash)
     if run is None:
         return
-    path = config.PROJECT_DIR / "runs" / f"{thread_id}.json"
+    path = config.RUNS_DIR / f"{thread_id}.json"
     path.parent.mkdir(exist_ok=True)
     save_trajectory([run], path)
     print_tokens(run["steps"])

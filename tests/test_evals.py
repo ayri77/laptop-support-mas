@@ -6,8 +6,26 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from langchain_core.messages import AIMessage
+from langchain_core.tools import tool as tool_decorator
+from langgraph.checkpoint.memory import InMemorySaver
 
-from evals import SCENARIOS, Scenario, agents_used, asked_items, check, check_text, disabled_items, tools_called
+from evals import (
+    SCENARIOS,
+    Scenario,
+    agents_used,
+    asked_items,
+    check,
+    check_text,
+    disabled_items,
+    human_answer,
+    play,
+    run_scenario,
+    summary,
+    tools_called,
+)
+from hitl import approval_request, make_approval_gate, parse_decision
+from mas_langgraph import MASState, RouteDecision, build_graph, thread
 
 # справжній прогін 26.12, у якому про Steam спитали двічі
 REAL_RUN = json.loads((Path(__file__).parent / "data" / "run_double_question.json").read_text(encoding="utf-8"))
@@ -174,7 +192,105 @@ class TestCheck:
         assert len(check(EXPECTED, ANSWER, steps)) == 1
 
 
+def pausing_graph(*names: str, broken: bool = False):
+    """Справжній граф і approval_gate, але без моделі: оптимізатор одразу пропонує вимкнути names."""
+
+    @tool_decorator
+    async def disable_startup_item(name: str, reason: str) -> str:
+        """Вимкнути програму."""
+        return json.dumps({"name": name, "status": "disabled"})
+
+    async def optimizer(state: MASState) -> dict:
+        if broken:
+            raise ConnectionError("немає мережі")
+        proposed = [
+            {"name": "disable_startup_item", "args": {"name": n, "reason": "зайве"}, "id": n, "type": "tool_call"}
+            for n in names
+        ]
+        return {"results": ["optimizer: план"], "pending_actions": proposed, "pending_approval": bool(proposed)}
+
+    async def decide(state: MASState) -> RouteDecision:
+        return RouteDecision(action="finish" if state["results"] else "optimizer", reasoning="тому що")
+
+    async def finish(state: MASState) -> dict:
+        return {"messages": [AIMessage("Steam вимкнено.")]}
+
+    gate = make_approval_gate([disable_startup_item])
+    return build_graph(decide, {"optimizer": optimizer}, gate, finish, InMemorySaver())
+
+
+def request_about(name: str) -> dict:
+    """Запит на підтвердження: такий самий, як показують людині."""
+    return approval_request({"name": "disable_startup_item", "args": {"name": name, "reason": "зайве"}})
+
+
+class TestHumanAnswer:
+    HUMAN = scenario(human={"Steam": "так", "OneDrive": "зміни Skype", "Docker Desktop": "ні для роботи"})
+
+    def test_approve(self):
+        assert human_answer(self.HUMAN, request_about("Steam")) == {"action": "approve"}
+
+    def test_edit(self):
+        assert human_answer(self.HUMAN, request_about("OneDrive")) == {"action": "edit", "args": {"name": "Skype"}}
+
+    def test_reject_with_reason(self):
+        expected = {"action": "reject", "reason": "для роботи"}
+        assert human_answer(self.HUMAN, request_about("Docker Desktop")) == expected
+
+    def test_unknown_item_is_rejected(self):
+        assert human_answer(self.HUMAN, request_about("SecurityHealth")) == {"action": "reject", "reason": ""}
+
+
+class TestPlay:
+    async def test_without_pause(self):
+        state = await play(pausing_graph(), scenario(query="Привіт"), thread("t1"))
+        assert state["messages"][0].text == "Привіт"
+        assert state["messages"][-1].text == "Steam вимкнено."
+
+    async def test_answers_every_pause(self):
+        human = {"Steam": "так"}
+        state = await play(pausing_graph("Steam", "Docker Desktop"), scenario(human=human), thread("t1"))
+        assert "__interrupt__" not in state
+        assert asked_items(state["trajectory"]) == ["Steam", "Docker Desktop"]
+        assert disabled_items(state["trajectory"]) == ["Steam"]
+
+
+class TestRunScenario:
+    async def test_passed(self):
+        # агенти тут без моделі, тож у журналі їх немає: agents порожній
+        expected = scenario(id="T-1", human={"Steam": "так"}, disabled=["Steam"])
+        result, run = await run_scenario(pausing_graph("Steam"), expected)
+        assert (result["result"], result["differences"]) == ("pass", [])
+        assert (result["asked"], result["disabled"]) == (["Steam"], ["Steam"])
+        assert result["tools_called"] == ["disable_startup_item"]
+        assert result["actual"] == "Steam вимкнено."
+        assert run["run"] == result["run"] and result["run"].startswith("T-1 ")
+
+    async def test_failed(self):
+        result, _ = await run_scenario(pausing_graph("Steam"), scenario(disabled=["Steam"]))
+        [problem] = result["differences"]
+        assert result["result"] == "fail"
+        assert problem.startswith("Вимкнено")  # Steam мав бути вимкнений, а людина за сценарієм відмовила
+
+    async def test_broken_run_is_reported(self):
+        # падіння одного сценарію — рядок у звіті, а не кінець усього прогону
+        result, _ = await run_scenario(pausing_graph(broken=True), scenario())
+        assert result["result"] == "fail"
+        assert "немає мережі" in result["differences"][0]
+
+
+class TestSummary:
+    def test_pass_rate(self):
+        report = summary([{"result": "pass"}, {"result": "fail"}, {"result": "pass"}])
+        assert (report["passed"], report["total"], report["pass_rate"]) == (2, 3, 0.67)
+
+
 class TestScenarios:
+    def test_human_answers_are_clear(self):
+        # незрозумілу відповідь демо перепитало б, а тут перепитати нікого
+        answers = [answer for one in SCENARIOS for answer in one.human.values()]
+        assert all(parse_decision(answer) for answer in answers)
+
     def test_ids_are_unique(self):
         ids = [scenario.id for scenario in SCENARIOS]
         assert len(set(ids)) == len(ids)

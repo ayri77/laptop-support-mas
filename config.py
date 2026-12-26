@@ -14,6 +14,8 @@ CASE_DIR = PROJECT_DIR / "data" / "sample_case"
 METRICS_PATH = CASE_DIR / "metrics.json"
 INVENTORY_PATH = CASE_DIR / "inventory.json"
 TRAJECTORY_PATH = PROJECT_DIR / "trajectory.json"
+EVAL_RESULTS_PATH = PROJECT_DIR / "eval_results.json"
+RUNS_DIR = PROJECT_DIR / "runs"  # журнали окремих прогонів; у git не потрапляють
 AGENT_STATE_PATH = PROJECT_DIR / "agent_state.db"  # стан графа після кожного вузла
 
 # Дії агента над системою. Знімки кейсу не змінюються ніколи: дії лежать окремо, у git файл не йде.
