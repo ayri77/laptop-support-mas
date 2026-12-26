@@ -21,6 +21,7 @@ from evals import (
     human_answer,
     play,
     run_scenario,
+    stability,
     summary,
     tools_called,
 )
@@ -279,10 +280,28 @@ class TestRunScenario:
         assert "немає мережі" in result["differences"][0]
 
 
+def results(*pairs: str) -> list[dict]:
+    """Записи прогонів: "B pass" → {"scenario_id": "B", "result": "pass"}."""
+    return [dict(zip(("scenario_id", "result"), pair.split(), strict=True)) for pair in pairs]
+
+
+class TestStability:
+    def test_each_scenario_is_counted_apart(self):
+        runs = results("B pass", "A pass", "B fail", "A pass", "B pass", "A pass")
+        assert stability(runs) == {"B": "2 з 3", "A": "3 з 3"}
+
+    def test_order_of_first_appearance(self):
+        assert list(stability(results("B pass", "A pass", "B pass"))) == ["B", "A"]
+
+    def test_never_passed(self):
+        assert stability(results("A fail", "A fail")) == {"A": "0 з 2"}
+
+
 class TestSummary:
     def test_pass_rate(self):
-        report = summary([{"result": "pass"}, {"result": "fail"}, {"result": "pass"}])
+        report = summary(results("A pass", "A fail", "B pass"))
         assert (report["passed"], report["total"], report["pass_rate"]) == (2, 3, 0.67)
+        assert report["stability"] == {"A": "1 з 2", "B": "1 з 1"}
 
 
 class TestScenarios:

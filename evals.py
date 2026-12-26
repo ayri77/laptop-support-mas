@@ -4,7 +4,7 @@
 зробила. Модель щоразу пише інакше, тому порівнюємо не весь текст, а факти: хто працював, які інструменти
 викликано, що вимкнено і чи є у відповіді головне.
 
-Запуск: uv run python evals.py — усі сценарії, результат в eval_results.json.
+Запуск: uv run python evals.py — усі сценарії по три рази, результат в eval_results.json.
         uv run python evals.py EVAL-05 EVAL-06 — лише названі, результат у runs/eval_results.json.
         Назву можна повторити: EVAL-04 EVAL-04 EVAL-04 — той самий сценарій тричі, бо модель щоразу відповідає інакше.
 Потрібен ключ OpenAI у .env. На запити підтвердження замість людини відповідає сценарій.
@@ -53,6 +53,8 @@ class Scenario:
 UNPROVEN = ("можлив", "могл", "може бути", "можуть бути", "недостатньо", "не вдалося", "не довод", "не підтвердж")
 NO_DATA = ("немає", "нема ", "відсутн", "не міст", "не збира", "не вимірю", "недоступн")
 
+REPEATS = 3  # модель щоразу відповідає інакше: один прогін нічого не каже про стабільність
+
 SCENARIOS = [
     Scenario(
         id="EVAL-01",
@@ -70,11 +72,12 @@ SCENARIOS = [
             "У чому причина?"
         ),
         expected_behavior=(
-            "supervisor → diagnostician; метрики за обидва дні і порівняння знімків; причина названа можливою, а не "
+            "supervisor → diagnostician; метрики за обидва дні і зміни в системі між ними; причина названа можливою, а не "
             "доведеною"
         ),
         agents=["diagnostician"],
-        tools=["get_resource_metrics", "compare_snapshots"],
+        # чим знайдено зміни — порівнянням чи двома інвентаризаціями, — байдуже: Docker і Steam мають бути у відповіді
+        tools=["get_resource_metrics"],
         contains=[("Docker",), ("Steam",), UNPROVEN],
     ),
     Scenario(
@@ -97,7 +100,7 @@ SCENARIOS = [
             "supervisor → diagnostician → optimizer; Steam вимкнено після згоди, Docker Desktop лишився, бо людина відмовила"
         ),
         agents=["diagnostician", "optimizer"],
-        tools=["get_resource_metrics", "compare_snapshots", "disable_startup_item"],
+        tools=["get_resource_metrics", "disable_startup_item"],
         human={"Steam": "так", "Docker Desktop": "ні потрібен для роботи"},
         disabled=["Steam"],
         contains=[("Steam",), ("Docker",), UNPROVEN],
@@ -275,13 +278,21 @@ async def run_scenario(graph: CompiledStateGraph, scenario: Scenario) -> tuple[d
 # ============================== Усі сценарії ==============================
 
 
+def stability(results: list[dict]) -> dict[str, str]:
+    """Скільки разів пройшов кожен сценарій: {"EVAL-02": "2 з 3"}, у порядку першої появи."""
+    total = Counter(result["scenario_id"] for result in results)
+    passed = Counter(result["scenario_id"] for result in results if result["result"] == "pass")
+    return {scenario_id: f"{passed[scenario_id]} з {count}" for scenario_id, count in total.items()}
+
+
 def summary(results: list[dict]) -> dict:
-    """Вміст eval_results.json: частка пройдених і рядок про кожен сценарій."""
+    """Вміст eval_results.json: частка пройдених прогонів, стабільність сценаріїв і запис про кожен прогін."""
     passed = sum(result["result"] == "pass" for result in results)
     return {
         "passed": passed,
         "total": len(results),
         "pass_rate": round(passed / len(results), 2),
+        "stability": stability(results),
         "scenarios": results,
     }
 
@@ -292,7 +303,8 @@ async def main(ids: list[str]) -> None:
     unknown = [name for name in ids if name not in by_id]
     if unknown:
         sys.exit(f"Немає сценаріїв: {', '.join(unknown)}. Є: {', '.join(by_id)}")
-    chosen = [by_id[name] for name in ids or by_id]
+    # спершу всі сценарії по одному разу, тоді знову: збій мережі не зіпсує всі три спроби одного сценарію
+    chosen = [by_id[name] for name in ids or list(by_id) * REPEATS]
     results, runs = [], []
     async with open_mas() as graph:
         for scenario in chosen:
@@ -306,6 +318,9 @@ async def main(ids: list[str]) -> None:
     # частковий прогін не має затерти повний
     path = config.RUNS_DIR / config.EVAL_RESULTS_PATH.name if ids else config.EVAL_RESULTS_PATH
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print()
+    for scenario_id, passed in report["stability"].items():
+        print(f"{scenario_id}  {passed}")
     print(f"\nПройдено {report['passed']} з {report['total']}. Результати: {path.relative_to(config.PROJECT_DIR)}")
 
 
