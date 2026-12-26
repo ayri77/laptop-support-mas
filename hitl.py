@@ -55,6 +55,22 @@ def propose(call: dict) -> None:
     _proposed.get().append(call)
 
 
+def target(call: dict) -> tuple[str, str]:
+    """Що саме змінює дія: інструмент і назва елемента. reason не рахується: модель щоразу формулює його інакше."""
+    return call["name"], call["args"]["name"].casefold()
+
+
+def add_proposals(earlier: list[dict], new: list[dict]) -> list[dict]:
+    """Об'єднати пропозиції без повторів: про один елемент людину питаємо раз. Обидва списки лишаються як були."""
+    result = earlier.copy()
+    seen = {target(call) for call in earlier}
+    for call in new:
+        if target(call) not in seen:
+            seen.add(target(call))
+            result.append(call)
+    return result
+
+
 # ============================== Рішення людини ==============================
 
 APPROVED = "Користувач погодив дію."
@@ -70,7 +86,7 @@ def approval_request(call: dict) -> dict:
 def parse_decision(text: str) -> dict | None:
     """Відповідь людини з консолі → рішення для approval_gate. None — не зрозуміли, треба перепитати.
 
-    так | ні [причина] | зміни <інша назва>
+    так | ні [причина] | зміни <інша назва>, можна і "зміни на <інша назва>"
     """
     word, _, rest = text.strip().partition(" ")
     rest = rest.strip()
@@ -80,7 +96,7 @@ def parse_decision(text: str) -> dict | None:
         case "ні" | "no" | "n":
             return {"action": "reject", "reason": rest}
         case "зміни" | "edit" if rest:
-            return {"action": "edit", "args": {"name": rest}}
+            return {"action": "edit", "args": {"name": rest.removeprefix("на ").strip()}}
     return None
 
 

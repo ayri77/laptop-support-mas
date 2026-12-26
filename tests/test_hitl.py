@@ -7,7 +7,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 
-from hitl import APPROVED, EDITED, REJECTED, collect_proposals, make_approval_gate, parse_decision, propose
+from hitl import (
+    APPROVED,
+    EDITED,
+    REJECTED,
+    add_proposals,
+    collect_proposals,
+    make_approval_gate,
+    parse_decision,
+    propose,
+)
 from laptop_source import SnapshotSource
 from mas_langgraph import MASState, new_state, thread
 from mcp_client import laptop_session
@@ -35,6 +44,36 @@ class TestProposals:
             propose(action("Steam"))
 
 
+class TestAddProposals:
+    def names(self, calls: list[dict]) -> list[str]:
+        return [call["args"]["name"] for call in calls]
+
+    def test_different_items(self):
+        assert self.names(add_proposals([action("Steam")], [action("OneDrive")])) == ["Steam", "OneDrive"]
+
+    def test_repeated_in_a_later_step(self):
+        # справжній випадок 26.12: на кроці 4 модель ще раз запропонувала Steam, лише з іншим поясненням
+        again = action("Steam")
+        again["args"]["reason"] = "можна запускати вручну"
+        result = add_proposals([action("Steam")], [again, action("Docker Desktop")])
+        assert self.names(result) == ["Steam", "Docker Desktop"]
+        assert result[0]["args"]["reason"] == "зайве"  # лишається перша пропозиція
+
+    def test_repeated_in_one_step(self):
+        assert self.names(add_proposals([], [action("Steam"), action("Steam")])) == ["Steam"]
+
+    def test_letter_case_does_not_matter(self):
+        assert self.names(add_proposals([action("Steam")], [action("steam")])) == ["Steam"]
+
+    def test_nothing_new(self):
+        assert self.names(add_proposals([action("Steam")], [])) == ["Steam"]
+
+    def test_lists_are_not_changed(self):
+        earlier, new = [action("Steam")], [action("OneDrive")]
+        add_proposals(earlier, new)
+        assert (self.names(earlier), self.names(new)) == (["Steam"], ["OneDrive"])
+
+
 class TestParseDecision:
     @pytest.mark.parametrize(
         ("text", "decision"),
@@ -44,6 +83,7 @@ class TestParseDecision:
             ("ні", {"action": "reject", "reason": ""}),
             ("ні граю щовечора", {"action": "reject", "reason": "граю щовечора"}),
             ("зміни Docker Desktop", {"action": "edit", "args": {"name": "Docker Desktop"}}),
+            ("зміни на OneDrive", {"action": "edit", "args": {"name": "OneDrive"}}),
         ],
     )
     def test_clear_answer(self, text, decision):

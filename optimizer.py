@@ -13,7 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from pydantic import BaseModel, Field
 
 import config
-from hitl import collect_proposals
+from hitl import add_proposals, collect_proposals
 from react_agent import run_react_agent
 
 
@@ -121,7 +121,7 @@ def make_executor(agent: CompiledStateGraph):
         return {
             "step_results": [*state["step_results"], result],
             "current_step": state["current_step"] + 1,
-            "proposed": [*state["proposed"], *proposed],
+            "proposed": add_proposals(state["proposed"], proposed),
         }
 
     return executor
