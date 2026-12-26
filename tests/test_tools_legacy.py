@@ -160,6 +160,11 @@ class TestMatches:
             (["name", "type"], "notebook", False),
             (["serial"], "x", False),
             (["ram_total_bytes"], "343", False),
+            (["name"], "steam laptop", True),  # досить одного слова з двох
+            (["name"], "Steam, Laptop, Docker", True),
+            (["name"], "steam,laptop", True),  # кома без пробілу теж ділить слова
+            (["name", "type"], "steam docker", False),
+            (["name"], "lap", True),  # частина слова теж підходить
         ],
     )
     def test_match(self, fields, query, expected):
@@ -192,6 +197,12 @@ class TestInventory:
         }
         assert result["messages"] == []
 
+    def test_two_programs_in_one_query(self):
+        # саме так шукала модель у прогоні evals 26.12: рядком цілком не знаходилося нічого
+        result = self.run(datetime(2026, 11, 22, 12), sections=["startup"], query="Docker Desktop Steam")
+        assert [record["name"] for record in result["sections"]["startup"]] == ["Docker Desktop", "Steam"]
+        assert result["messages"] == []
+
     def test_no_snapshot(self):
         result = self.run(datetime(2026, 9, 22, 14))
         assert result["snapshot_at"] is None
@@ -203,7 +214,10 @@ class TestInventory:
         result = self.run(datetime(2026, 10, 22, 8), query="zzz")
         assert result["stale"] is True
         assert result["sections"] == {section: [] for section in config.INVENTORY_SECTIONS}
-        assert result["messages"] == ["Дані інвентаризації застарілі", "За запитом нічого не знайдено"]
+        assert result["messages"] == [
+            "Дані інвентаризації застарілі",
+            "За запитом «zzz» нічого не знайдено. Щоб побачити всі записи, виклич без query",
+        ]
 
     def test_stale_is_hidden_by_settings(self, monkeypatch):
         monkeypatch.setattr(config, "MAX_SNAPSHOT_AGE_HOURS", 1)

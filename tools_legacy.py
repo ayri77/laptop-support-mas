@@ -137,7 +137,7 @@ class InventoryInput(BaseModel):
     )
     query: str | None = Field(
         default=None,
-        description="Текст для пошуку. Шукається без урахування регістру в назвах, типах, моделях, виробниках, постачальниках, видавцях, командах запуску, редакціях ОС. Повертається запис цілком. Приклад 'nvidia'. Не передавай, якщо потрібні всі дані.",
+        description="Слова для пошуку через пробіл: повертаються записи, де є хоч одне з них. Шукається без урахування регістру в назвах, типах, моделях, виробниках, постачальниках, видавцях, командах запуску, редакціях ОС. Повертається запис цілком. Приклади: 'nvidia', 'docker steam'. Не передавай, якщо потрібні всі дані.",
     )
 
     @field_validator("sections", mode="before")
@@ -184,9 +184,10 @@ def _state_at(source: SnapshotSource, moment: datetime) -> dict | None:
 
 
 def _matches(record: dict, fields: list[str], query: str) -> bool:
-    """Чи містить хоч одне текстове поле запису query (без урахування регістру)."""
+    """Чи є в текстових полях запису хоч одне слово з query (без урахування регістру; слова ділить пробіл або кома)."""
     values = [record.get(field) for field in fields]
-    return any(isinstance(value, str) and query.casefold() in value.casefold() for value in values)
+    words = query.replace(",", " ").split()
+    return any(isinstance(value, str) and word.casefold() in value.casefold() for value in values for word in words)
 
 
 def _moment_info(at: datetime, snapshot: dict | None) -> dict:
@@ -226,7 +227,7 @@ def inventory(source: SnapshotSource, at: datetime, sections: list[str], query: 
         result["sections"][section] = [r for r in records if query is None or _matches(r, fields, query)]
 
     if query and not any(result["sections"].values()):
-        messages.append("За запитом нічого не знайдено")
+        messages.append(f"За запитом «{query}» нічого не знайдено. Щоб побачити всі записи, виклич без query")
     return result
 
 
