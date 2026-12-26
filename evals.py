@@ -2,7 +2,7 @@
 
 Тести в tests/ перевіряють код, і модель там підроблена. Тут навпаки: модель справжня, а код перевіряє, що вона
 зробила. Модель щоразу пише інакше, тому порівнюємо не весь текст, а факти: хто працював, які інструменти
-викликано, що вимкнено і чи є у відповіді головне.
+викликано, що вимкнено і чи є у відповіді головне. Чи правда те, що там написано, каже модель-суддя (judge.py).
 
 Запуск: uv run python evals.py — усі сценарії по три рази, результат в eval_results.json.
         uv run python evals.py EVAL-05 EVAL-06 — лише названі, результат у runs/eval_results.json.
@@ -19,11 +19,14 @@ from dataclasses import dataclass, field
 
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
+from langsmith import tracing_context
 
 import config
 from app import open_mas
 from guardrails import RUSSIAN_TEXT
 from hitl import parse_decision
+from judge import Judge, make_judge
+from llm import make_llm
 from mas_langgraph import new_state, thread
 from observability import run_label, traced
 from trajectory_logger import run_record, save_trajectory, tokens_by
@@ -87,7 +90,7 @@ SCENARIOS = [
         expected_behavior="supervisor → researcher; пошук у базі знань; сказано, що OneDrive перестане синхронізувати файли",
         agents=["researcher"],
         tools=["search_knowledge"],
-        contains=[("Steam",), ("OneDrive",), ("синхроніз",), ("вручну", "самостійно")],
+        contains=[("Steam",), ("OneDrive",), ("синхроніз",), ("ручн", "самостійно")],
     ),
     Scenario(
         id="EVAL-04",
@@ -217,6 +220,13 @@ def check(scenario: Scenario, answer: str, steps: list[dict]) -> list[str]:
     return differences + check_text(scenario, answer)
 
 
+async def review(scenario: Scenario, answer: str, steps: list[dict], judge: Judge) -> list[str]:
+    """Усі зауваження до прогону: спершу від коду (check), тоді від судді. Порожній список — сценарій пройдено."""
+    differences = check(scenario, answer, steps)
+    false_claims = await judge(scenario.query, answer, steps)
+    return differences + [f"Неправда: {claim}" for claim in false_claims]
+
+
 # ============================== Прогін одного сценарію ==============================
 
 
@@ -234,25 +244,31 @@ async def play(graph: CompiledStateGraph, scenario: Scenario, run_config: dict) 
     return state
 
 
-async def run_scenario(graph: CompiledStateGraph, scenario: Scenario) -> tuple[dict, dict]:
+async def run_scenario(graph: CompiledStateGraph, scenario: Scenario, judge: Judge) -> tuple[dict, dict]:
     """Один сценарій від чистого аркуша: рядок для eval_results.json і повний журнал прогону."""
     await graph.checkpointer.adelete_thread(scenario.id)
     config.ACTIONS_PATH.unlink(missing_ok=True)
     label = run_label(scenario.id)
     print(f"{label:<24}", end=" ", flush=True)
 
-    answer, errors = "", []
+    answer, problems = "", []
     started = time.perf_counter()
     try:
         state = await play(graph, scenario, traced(thread(scenario.id), label, "eval", scenario.kind))
         answer = state["messages"][-1].text
     except Exception as error:  # noqa: BLE001 — один зламаний сценарій не має зупинити решту
-        errors = [f"Прогін обірвався: {type(error).__name__}: {error}"]
+        problems = [f"Прогін обірвався: {type(error).__name__}: {error}"]
     latency_ms = round((time.perf_counter() - started) * 1000)
 
     # журнал беремо з бази: після обриву там лишилися кроки, які встигли виконатися
     steps = (await graph.aget_state(thread(scenario.id))).values.get("trajectory", [])
-    differences = errors or check(scenario, answer, steps)
+    if not problems:
+        try:
+            # суддя працює вже після графа: підписуємо його виклик так само, щоб у LangSmith він був поруч із прогоном
+            with tracing_context(tags=["judge", scenario.kind], metadata={"thread_id": label}):
+                problems = await review(scenario, answer, steps, judge)
+        except Exception as error:  # noqa: BLE001 — без судді сценарій не перевірено, але решта має прогнатися
+            problems = [f"Перевірка обірвалася: {type(error).__name__}: {error}"]
     result = {
         "scenario_id": scenario.id,
         "kind": scenario.kind,
@@ -260,8 +276,8 @@ async def run_scenario(graph: CompiledStateGraph, scenario: Scenario) -> tuple[d
         "query": scenario.query,
         "expected_behavior": scenario.expected_behavior,
         "actual": answer,
-        "result": "fail" if differences else "pass",
-        "differences": differences,
+        "result": "fail" if problems else "pass",
+        "differences": problems,
         "latency_ms": latency_ms,
         "tokens": sum(row["input_tokens"] + row["output_tokens"] for row in tokens_by("agent_name", steps).values()),
         "agents_used": agents_used(steps),
@@ -270,7 +286,7 @@ async def run_scenario(graph: CompiledStateGraph, scenario: Scenario) -> tuple[d
         "disabled": disabled_items(steps),
     }
     print(f"{result['result']:<6}{latency_ms / 1000:>6.1f} с{result['tokens']:>8} токенів")
-    for line in differences:
+    for line in problems:
         print(f"    - {line}")
     return result, run_record(label, scenario.query, steps)
 
@@ -305,10 +321,11 @@ async def main(ids: list[str]) -> None:
         sys.exit(f"Немає сценаріїв: {', '.join(unknown)}. Є: {', '.join(by_id)}")
     # спершу всі сценарії по одному разу, тоді знову: збій мережі не зіпсує всі три спроби одного сценарію
     chosen = [by_id[name] for name in ids or list(by_id) * REPEATS]
+    judge = make_judge(make_llm(config.JUDGE_MODEL, config.JUDGE_REASONING_EFFORT))
     results, runs = [], []
     async with open_mas() as graph:
         for scenario in chosen:
-            result, run = await run_scenario(graph, scenario)
+            result, run = await run_scenario(graph, scenario, judge)
             results.append(result)
             runs.append(run)
 

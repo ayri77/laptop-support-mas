@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from langsmith import tracing_context
 from pydantic import BaseModel, Field
 
 import config
@@ -63,7 +64,7 @@ def make_judge(llm: BaseChatModel) -> Judge:
     async def judge(question: str, answer: str, steps: list[dict]) -> list[str]:
         """Неправдиві твердження у відповіді на питання."""
         task = JUDGE_TASK.format(question=question, facts=facts(steps), answer=answer)
-        verdict = await strict.ainvoke([system, HumanMessage(task)])
+        verdict = await strict.ainvoke([system, HumanMessage(task)], {"run_name": "judge"})
         return verdict.false_claims
 
     return judge
@@ -87,7 +88,7 @@ async def check_judge(judge: Judge, cases: list[dict]) -> list[dict]:
 
     async def one(case: dict) -> dict:
         async with limit:
-            with record_steps("judge") as steps:
+            with record_steps("judge") as steps, tracing_context(metadata={"thread_id": case["id"]}):
                 claims = await judge(case["question"], case["answer"], case["steps"])
         verdict = "fail" if claims else "pass"
         print(

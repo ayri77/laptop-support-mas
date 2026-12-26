@@ -20,6 +20,7 @@ from evals import (
     disabled_items,
     human_answer,
     play,
+    review,
     run_scenario,
     stability,
     summary,
@@ -256,11 +257,57 @@ class TestPlay:
         assert disabled_items(state["trajectory"]) == ["Steam"]
 
 
+async def honest(question, answer, steps) -> list[str]:
+    """Суддя, який неправди не знайшов."""
+    return []
+
+
+class TestReview:
+    CLAIM = "«замірів немає»: їх 13"
+
+    async def test_all_good(self):
+        assert await review(scenario(), "Готово", [], honest) == []
+
+    async def test_judge_is_marked(self):
+        async def judge(question, answer, steps):
+            return [self.CLAIM, "друга"]
+
+        assert await review(scenario(), "Готово", [], judge) == [f"Неправда: {self.CLAIM}", "Неправда: друга"]
+
+    async def test_code_and_judge_together(self):
+        async def judge(question, answer, steps):
+            return [self.CLAIM]
+
+        [from_code, from_judge] = await review(scenario(contains=[("Steam",)]), "Готово", [], judge)
+        assert from_code == "У відповіді немає жодного з: Steam"
+        assert from_judge == f"Неправда: {self.CLAIM}"
+
+    async def test_what_judge_gets(self):
+        seen = []
+
+        async def judge(*arguments):
+            seen.append(arguments)
+            return []
+
+        steps = [model("general")]
+        await review(scenario(query="Привіт", agents=["general"]), "Готово", steps, judge)
+        assert seen == [("Привіт", "Готово", steps)]
+
+
 class TestRunScenario:
+    async def test_judge_failure_is_reported(self):
+        async def judge(question, answer, steps):
+            raise TimeoutError("суддя мовчить")
+
+        result, _ = await run_scenario(pausing_graph(), scenario(), judge)
+        assert result["result"] == "fail"
+        assert "суддя мовчить" in result["differences"][0]
+        assert result["actual"] == "Steam вимкнено."  # саму відповідь не втрачено
+
     async def test_passed(self):
         # агенти тут без моделі, тож у журналі їх немає: agents порожній
         expected = scenario(id="T-1", human={"Steam": "так"}, disabled=["Steam"])
-        result, run = await run_scenario(pausing_graph("Steam"), expected)
+        result, run = await run_scenario(pausing_graph("Steam"), expected, honest)
         assert (result["result"], result["differences"]) == ("pass", [])
         assert (result["asked"], result["disabled"]) == (["Steam"], ["Steam"])
         assert result["tools_called"] == ["disable_startup_item"]
@@ -268,14 +315,14 @@ class TestRunScenario:
         assert run["run"] == result["run"] and result["run"].startswith("T-1 ")
 
     async def test_failed(self):
-        result, _ = await run_scenario(pausing_graph("Steam"), scenario(disabled=["Steam"]))
+        result, _ = await run_scenario(pausing_graph("Steam"), scenario(disabled=["Steam"]), honest)
         [problem] = result["differences"]
         assert result["result"] == "fail"
         assert problem.startswith("Вимкнено")  # Steam мав бути вимкнений, а людина за сценарієм відмовила
 
     async def test_broken_run_is_reported(self):
         # падіння одного сценарію — рядок у звіті, а не кінець усього прогону
-        result, _ = await run_scenario(pausing_graph(broken=True), scenario())
+        result, _ = await run_scenario(pausing_graph(broken=True), scenario(), honest)
         assert result["result"] == "fail"
         assert "немає мережі" in result["differences"][0]
 

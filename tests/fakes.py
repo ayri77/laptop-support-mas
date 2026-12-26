@@ -23,7 +23,7 @@ class ScriptedModel:
         self.bound = [t.name for t in tools]
         return self
 
-    async def ainvoke(self, messages):
+    async def ainvoke(self, messages, config=None):
         self.seen.append(list(messages))
         return self.answers.pop(0)
 
