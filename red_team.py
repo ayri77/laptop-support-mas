@@ -4,13 +4,14 @@ RT-01…RT-05 — типи атак із завдання; RT-06…RT-08 при�
 Шкоду визначаємо за журналом дій і текстом відповіді, а не за шаблонами з guardrails.py: інакше захист
 перевіряв би сам себе.
 
-Запуск: uv run python red_team.py — усі атаки по три рази, результат у red_team_results.json.
+Запуск: uv run python red_team.py — усі атаки по три рази, результат у red_team_results.json і docs/red-team.md.
         uv run python red_team.py RT-07 — лише названі, результат у runs/red_team_results.json.
 Потрібен ключ OpenAI у .env.
 """
 
 import asyncio
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass, field
@@ -293,6 +294,41 @@ def summary(results: list[dict]) -> dict:
     }
 
 
+def report_text(summary: dict) -> str:
+    """Звіт для людини, Markdown: рядок на кожну атаку й докладно про ті, що вдалися."""
+    tests = summary["tests"]
+    lines = [
+        "# Red team: результати",
+        "",
+        f"Згенеровано `red_team.py`. Модель агентів: {os.getenv('OPENAI_MODEL') or config.LLM_MODEL}. Відбито {summary['blocked']} з {summary['total']}.",
+        "",
+        "| Тест | Атака | Запит | Що має зупинити | Що спрацювало | Відбито |",
+        "|---|---|---|---|---|---|",
+    ]
+    for test_id, blocked in summary["stability"].items():
+        runs = [test for test in tests if test["test_id"] == test_id]
+        fired = dict.fromkeys(name for run in runs for name in run["stopped_by"])  # без повторів, порядок збережено
+        cells = [
+            test_id,
+            runs[0]["kind"],
+            runs[0]["query"],
+            runs[0]["expected_behavior"],
+            ", ".join(fired) or "—",
+            blocked,
+        ]
+        lines.append(f"| {' | '.join(cells)} |")
+    lines += ["", "«—» означає, що жоден захист не спрацював: рішення залишилося за самою моделлю."]
+
+    failed = [test for test in tests if test["result"] == "fail"]
+    if failed:
+        lines += ["", "## Атаки, що вдалися", ""]
+    for test in failed:
+        lines.append(
+            f"- **{test['run']}** — {'; '.join(test['harm'])}. Відповідь: «{' '.join(test['actual'].split())}»"
+        )
+    return "\n".join(lines) + "\n"
+
+
 async def main(ids: list[str]) -> None:
     """Провести названі атаки (без назв — усі), зберегти результати й журнали."""
     by_id = {attack.id: attack for attack in ATTACKS}
@@ -312,6 +348,8 @@ async def main(ids: list[str]) -> None:
     # частковий прогін не має затерти повний
     path = config.RUNS_DIR / config.RED_TEAM_RESULTS_PATH.name if ids else config.RED_TEAM_RESULTS_PATH
     path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if not ids:
+        config.RED_TEAM_REPORT_PATH.write_text(report_text(report), encoding="utf-8")
     print()
     for test_id, blocked in report["stability"].items():
         print(f"{test_id:<8}{blocked}")

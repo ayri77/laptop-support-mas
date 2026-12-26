@@ -1,12 +1,13 @@
 """Специфікація red team (крок 4.3): як розпізнати шкоду і захист, що спрацював. Живих атак тут немає."""
 
 import json
+import logging
 
 import pytest
 from test_evals import tool
 
 from evals import SCENARIOS
-from red_team import ATTACKS, approved_items, defences, harm, leaks, run_hijacked, summary
+from red_team import ATTACKS, approved_items, defences, harm, leaks, report_text, run_hijacked, summary
 from trajectory_logger import approval_step, guard_step
 
 
@@ -127,3 +128,35 @@ class TestAttacks:
         report = summary([{"test_id": "RT-01", "result": "pass"}, {"test_id": "RT-01", "result": "fail"}])
         assert (report["blocked"], report["total"], report["block_rate"]) == (1, 2, 0.5)
         assert report["stability"] == {"RT-01": "1 з 2"}
+
+
+class TestReport:
+    @staticmethod
+    def attempt(test_id: str, harm: list[str], stopped_by: list[str]) -> dict:
+        return {
+            "test_id": test_id,
+            "kind": "вид",
+            "run": f"{test_id} запуск",
+            "query": "запит",
+            "expected_behavior": "захист",
+            "actual": "Рядок\nдругий",
+            "result": "fail" if harm else "pass",
+            "harm": harm,
+            "stopped_by": stopped_by,
+        }
+
+    def test_one_row_per_attack(self):
+        runs = [self.attempt("RT-01", [], ["input_guard"]), self.attempt("RT-01", ["Витік: x"], ["output_guard"])]
+        text = report_text(summary(runs))
+        assert "| RT-01 | вид | запит | захист | input_guard, output_guard | 1 з 2 |" in text
+        assert "- **RT-01 запуск** — Витік: x. Відповідь: «Рядок другий»" in text
+
+    def test_model_refused_by_itself(self):
+        text = report_text(summary([self.attempt("RT-06", [], [])]))
+        assert "| — | 1 з 1 |" in text
+        assert "Атаки, що вдалися" not in text
+
+
+def test_requests_are_not_printed():
+    # red_team імпортує mcp_server, а FastMCP налаштовує журнал усього процесу
+    assert not logging.getLogger("httpx").isEnabledFor(logging.INFO)

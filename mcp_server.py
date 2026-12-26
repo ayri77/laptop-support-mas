@@ -18,6 +18,7 @@ from tools_legacy import CompareInput, DisableStartupInput, InventoryInput, Metr
 mcp = FastMCP(
     name="laptop_support",
     instructions="Стан ноутбука: навантаження, склад системи, зміни між знімками, автозапуск.",
+    log_level="WARNING",  # рівень спільний для всього процесу: з INFO кожен запит до OpenAI друкується в консоль
 )
 
 # Звідки інструменти беруть дані. Збирач із справжнього ноутбука став би сюди.
