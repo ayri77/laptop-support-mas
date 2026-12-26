@@ -92,7 +92,6 @@ class TestResourceMetrics:
             "end": "2026-11-21T15:00:00+01:00",
             "metrics_count": 13,
             "messages": [],
-            "last_sample_at": "2026-11-21T15:00:00+01:00",
             "cpu": {"usage_percent": {"min": 17.7, "max": 84.8, "avg": 73.55}},
             "disk": {
                 "used_percent": {"min": 78.4, "max": 78.6, "avg": 78.5},

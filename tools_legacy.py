@@ -102,7 +102,11 @@ def _summarize(values: list[float]) -> dict:
 
 
 def resource_metrics(source: SnapshotSource, start: datetime, end: datetime, metrics: list[str]) -> dict:
-    """Зведена статистика (min, max, avg) процесора, пам'яті та диска за період [start, end]."""
+    """Зведена статистика (min, max, avg) процесора, пам'яті та диска за період [start, end].
+
+    last_sample_at є лише тоді, коли замірів за період немає: поруч зі статистикою модель читала його як час
+    самих замірів.
+    """
     samples = source.metrics()
     points = _in_period(samples, start, end)
     result = {
@@ -110,11 +114,12 @@ def resource_metrics(source: SnapshotSource, start: datetime, end: datetime, met
         "end": end.isoformat(),
         "metrics_count": len(points),
         "messages": [] if points else ["За цей період даних немає"],
-        "last_sample_at": _last_metrics_at(samples, config.now()),
     }
     if points:
         for metric in metrics or METRIC_FIELDS:
             result[metric] = {field: _summarize([p[metric][field] for p in points]) for field in METRIC_FIELDS[metric]}
+    else:
+        result["last_sample_at"] = _last_metrics_at(samples, config.now())
     return result
 
 
