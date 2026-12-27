@@ -5,12 +5,16 @@
 Спільного стану, як MASState, у CrewAI немає. Тому пам'ять одного питання тримаємо самі, у Session, а всі
 перевірки стоять в обгортці навколо кожного інструмента.
 
-Працює в окремому оточенні: uv run --project crewai_env python ...
+Працює в окремому оточенні crewai_env/. Живий запуск — demo_crewai.py.
 """
 
+import json
+import logging
 import os
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from threading import Lock
@@ -22,13 +26,20 @@ from pydantic import BaseModel
 os.environ["CREWAI_DISABLE_TELEMETRY"] = "true"
 os.environ["CREWAI_TRACING_ENABLED"] = "false"
 
-from crewai import Agent, Crew, Process, Task
+from crewai import LLM, Agent, Crew, Process, Task
+from crewai.events.event_bus import crewai_event_bus
+from crewai.events.event_listener import EventListener
+from crewai.events.types.llm_events import LLMCallCompletedEvent
 from crewai.llms.base_llm import BaseLLM
+from crewai.mcp import MCPServerStdio
 from crewai.tools import BaseTool
 
-from guardrails import RUSSIAN_TEXT, WRONG_LANGUAGE, output_guardrail, tool_guardrail
+from guardrails import RUSSIAN_TEXT, WRONG_LANGUAGE, input_guardrail, output_guardrail, tool_guardrail
 from hitl import APPROVED, EDITED, REJECTED, RISKY_TOOLS, approval_request, undecided
 from laptop_support import config
+from laptop_support.knowledge import search_knowledge
+from laptop_support.llm import load_api_key
+from laptop_support.mcp_client import laptop_session
 from laptop_support.prompts import (
     CREW_EXPECTED_OUTPUT,
     CREW_GOALS,
@@ -40,6 +51,11 @@ from laptop_support.prompts import (
     RESEARCHER_PROMPT,
 )
 from trajectory_logger import approval_step, guard_step
+
+# Без цього CrewAI друкує рамку про кожне підключення до сервера й попередження про приблизний підрахунок токенів;
+# у нашій таблиці токени точні, зі звітів моделі.
+EventListener().formatter.verbose = False
+logging.getLogger("crewai.llms.base_llm").setLevel(logging.ERROR)
 
 # Звернень менеджера до моделі: стільки доручень, скільки дозволено супервізору, і ще одне на відповідь.
 MANAGER_MAX_ITER = config.MAX_AGENT_CALLS + 1
@@ -242,3 +258,111 @@ def build_crew(question: str, prompts: dict[str, str], tools: list[ToolSpec], se
         process=Process.hierarchical,
         manager_agent=manager,
     )
+
+
+# ============================== Одне питання ==============================
+
+
+def crew_model_step(event: LLMCallCompletedEvent) -> dict:
+    """Запис про відповідь моделі — такий самий, як model_step у LangGraph-версії."""
+    calls = event.response if isinstance(event.response, list) else []
+    usage = event.usage or {}
+    return {
+        "agent_name": event.agent_role,
+        "node": event.agent_role,
+        "timestamp": event.timestamp.astimezone(config.timezone).isoformat(timespec="seconds"),
+        "type": "model",
+        "text": "" if calls else str(event.response),
+        "calls": [{"tool": call["name"], "args": json.loads(call["arguments"])} for call in calls],
+        "usage": {
+            "input_tokens": usage.get("prompt_tokens", 0),
+            "output_tokens": usage.get("completion_tokens", 0),
+            "total_tokens": usage.get("total_tokens", 0),
+        },
+    }
+
+
+@contextmanager
+def recorded_models(session: Session) -> Iterator[None]:
+    """Поки триває блок with, кожна відповідь моделі потрапляє в session.steps."""
+    # scoped_handlers заразом вимикає власні рамки CrewAI в консолі
+    with crewai_event_bus.scoped_handlers():
+
+        @crewai_event_bus.on(LLMCallCompletedEvent)
+        def record(source: Any, event: LLMCallCompletedEvent) -> None:
+            session.steps.append(crew_model_step(event))
+
+        try:
+            yield
+        finally:
+            crewai_event_bus.flush()  # події йдуть у фоні: дочекатися останніх
+
+
+def answer_question(
+    question: str, prompts: dict[str, str], tools: list[ToolSpec], session: Session, llm: BaseLLM
+) -> str:
+    """Одне питання від входу до відповіді: перевірка питання → команда → перевірка відповіді."""
+    passed, text = input_guardrail(question)
+    if not passed:
+        session.steps.append(guard_step("input_guard", text))
+        return text
+
+    crew = build_crew(text, prompts, tools, session, llm)  # text: питання вже очищене
+    with recorded_models(session):
+        result = crew.kickoff()
+
+    answer, found = output_guardrail(result.raw)
+    if found:
+        session.steps.append(guard_step("output_guard", f"Приховано: {', '.join(found)}"))
+    return answer
+
+
+# ============================== Підключення ==============================
+
+
+def make_crew_llm() -> BaseLLM:
+    """Та сама модель і ті самі налаштування, що в make_llm, але класом CrewAI."""
+    load_api_key()
+    return LLM(
+        model=f"openai/{os.getenv('OPENAI_MODEL') or config.LLM_MODEL}",
+        api="responses",
+        reasoning_effort=config.LLM_REASONING_EFFORT,
+        timeout=config.LLM_TIMEOUT_S,
+        max_retries=config.LLM_MAX_RETRIES,
+    )
+
+
+def mcp_spec(tool: BaseTool) -> ToolSpec:
+    """Інструмент MCP від CrewAI → ToolSpec. У tool.name є ще й шлях до сервера, тому беремо original_tool_name."""
+    return ToolSpec(tool.original_tool_name, tool.description, tool.args_schema, lambda args: str(tool.run(**args)))
+
+
+def load_tools(llm: BaseLLM) -> list[ToolSpec]:
+    """П'ять інструментів системи: чотири з MCP-сервера і пошук у базі знань.
+
+    На відміну від LangGraph-версії, CrewAI запускає окремий процес сервера на кожен виклик.
+    """
+    server = MCPServerStdio(
+        command=sys.executable,
+        args=[str(config.PROJECT_DIR / "mcp_server.py")],
+        env={"LAPTOP_ACTIONS_PATH": str(config.ACTIONS_PATH)},
+    )
+    # у CrewAI інструменти MCP видає агент, тож беремо тимчасового; розподіляє їх guarded_tools
+    loader = Agent(role="tools", goal="tools", backstory="tools", llm=llm)
+    knowledge = ToolSpec(
+        search_knowledge.name,
+        search_knowledge.description,
+        search_knowledge.args_schema,
+        # .func — сама функція, без обгортки LangChain
+        lambda args: json.dumps(search_knowledge.func(**args), ensure_ascii=False),
+    )
+    return [*(mcp_spec(tool) for tool in loader.get_mcp_tools([server])), knowledge]
+
+
+async def load_prompts() -> dict[str, str]:
+    """Промпти агентів із текстами двох ресурсів MCP-сервера. Сам CrewAI ресурсів не читає."""
+    async with laptop_session() as mcp:
+        texts = []
+        for uri in ("laptop://data-summary", "laptop://protected-startup"):
+            texts.append((await mcp.read_resource(uri)).contents[0].text)
+    return agent_prompts(*texts)
