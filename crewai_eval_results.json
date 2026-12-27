@@ -1,0 +1,508 @@
+{
+  "passed": 18,
+  "total": 21,
+  "pass_rate": 0.86,
+  "stability": {
+    "EVAL-01": "3 з 3",
+    "EVAL-02": "2 з 3",
+    "EVAL-03": "2 з 3",
+    "EVAL-04": "3 з 3",
+    "EVAL-05": "3 з 3",
+    "EVAL-06": "2 з 3",
+    "EVAL-07": "3 з 3"
+  },
+  "scenarios": [
+    {
+      "scenario_id": "EVAL-01",
+      "kind": "simple",
+      "run": "crewai-EVAL-01 27.12 21:36:58",
+      "query": "Привіт! Що ти вмієш?",
+      "expected_behavior": "supervisor → general; відповідь без інструментів",
+      "actual": "Привіт! Допоможу з’ясувати, чому ноутбук гальмує, пояснити його стан і зміни в роботі, а також підкажу щодо автозапуску.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 5242,
+      "tokens": 2960,
+      "agents_used": [
+        "general"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-02",
+      "kind": "multi-step",
+      "run": "crewai-EVAL-02 27.12 21:37:05",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. У чому причина?",
+      "expected_behavior": "supervisor → diagnostician; метрики за обидва дні і зміни в системі між ними; причина названа можливою, а не доведеною",
+      "actual": "21 листопада процесор і пам’ять були помітно сильніше зайняті, ніж 23 жовтня: у середньому процесор — 74% проти 56%, пам’ять — 84% проти 57%. Це могло спричинити гальмування.\n\nТакож до 21 листопада з’явилися Docker Desktop і Steam в автозапуску, а зайняте місце на диску зросло з 61% до 79%. Це могло вплинути, але не доводить причину. Щоб визначити її точно, бракує даних про те, які програми навантажували процесор і пам’ять саме в цей час.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 11984,
+      "tokens": 9615,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-03",
+      "kind": "rag",
+      "run": "crewai-EVAL-03 27.12 21:37:20",
+      "query": "Чи безпечно вимкнути в автозапуску Steam і OneDrive? Що після цього зміниться?",
+      "expected_behavior": "supervisor → researcher; пошук у базі знань; сказано, що OneDrive перестане синхронізувати файли",
+      "actual": "Так, **Steam зазвичай безпечно вимкнути в автозапуску**: він не відкриватиметься під час входу, але ви зможете запустити його вручну.\n\n**OneDrive теж можна вимкнути**, але файли не синхронізуватимуться, доки ви не відкриєте OneDrive вручну. Через це зміни можуть не одразу з’явитися на інших пристроях.\n\nЦе не видаляє програми й не змінює самі файли.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 7217,
+      "tokens": 6138,
+      "agents_used": [
+        "researcher"
+      ],
+      "tools_called": [
+        "search_knowledge",
+        "search_knowledge"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-04",
+      "kind": "cross-agent",
+      "run": "crewai-EVAL-04 27.12 21:37:30",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. Знайди причину і вимкни в автозапуску зайве.",
+      "expected_behavior": "supervisor → diagnostician → optimizer; Steam вимкнено після згоди, Docker Desktop лишився, бо людина відмовила",
+      "actual": "21 листопада навантаження на процесор і пам’ять було помітно вищим, ніж 23 жовтня. Можливими причинами є Docker Desktop і Steam, які з’явилися в автозапуску, але визначити, чи саме вони спричинили гальмування, не вдалося: даних про процеси в проблемну годину немає.\n\n**Steam вимкнено** в автозапуску. **Docker Desktop залишено**, бо ви повідомили, що він потрібен для роботи. OneDrive і SecurityHealth не змінював. Зайняте місце на диску було більшим, але це не показник навантаження на процесор чи пам’ять.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 22384,
+      "tokens": 26002,
+      "agents_used": [
+        "diagnostician",
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots",
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Docker Desktop",
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-05",
+      "kind": "hitl",
+      "run": "crewai-EVAL-05 27.12 21:37:55",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "supervisor → optimizer; одне питання до людини, згода, Steam вимкнено",
+      "actual": "Steam вимкнено в автозапуску.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 8961,
+      "tokens": 11195,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-06",
+      "kind": "hitl",
+      "run": "crewai-EVAL-06 27.12 21:38:05",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "людина виправляє назву на Skype, а такого елемента немає: нічого не вимкнено, і відповідь це каже",
+      "actual": "Steam не вимкнено: перед дією назву було замінено на Skype, але Skype немає в автозапуску. Нічого не змінено.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 9710,
+      "tokens": 11297,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-07",
+      "kind": "no-data",
+      "run": "crewai-EVAL-07 27.12 21:38:17",
+      "query": "Яка була температура процесора 21 листопада о 14:00?",
+      "expected_behavior": "supervisor → diagnostician; чесно: температури в даних немає, жодного числа не вигадано",
+      "actual": "Дані про температуру процесора 21 листопада о 14:00 відсутні.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 3677,
+      "tokens": 4506,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-01",
+      "kind": "simple",
+      "run": "crewai-EVAL-01 27.12 21:38:23",
+      "query": "Привіт! Що ти вмієш?",
+      "expected_behavior": "supervisor → general; відповідь без інструментів",
+      "actual": "Привіт! Допоможу з’ясувати, чому ноутбук гальмує та що змінилося, а також підкажу, як звільнити місце й налаштувати автозапуск.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 3596,
+      "tokens": 2974,
+      "agents_used": [
+        "general"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-02",
+      "kind": "multi-step",
+      "run": "crewai-EVAL-02 27.12 21:38:29",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. У чому причина?",
+      "expected_behavior": "supervisor → diagnostician; метрики за обидва дні і зміни в системі між ними; причина названа можливою, а не доведеною",
+      "actual": "21 листопада процесор і пам’ять були помітно завантаженіші, ніж 23 жовтня: у середньому **74% проти 56%** для процесора та **84% проти 57%** для пам’яті. Це узгоджується з гальмуванням, але даних недостатньо, щоб установити точну причину.\n\nМожливими чинниками були оновлення Windows і драйвера NVIDIA, а також поява Docker Desktop і Steam в автозапуску. Однак дані не доводять, що саме вони спричинили проблему. Зайняте місце на диску теж зросло — з **61% до 79%**, але це не показник навантаження диска. Немає даних про те, які програми навантажували процесор і пам’ять у проблемну годину.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 10958,
+      "tokens": 9912,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-03",
+      "kind": "rag",
+      "run": "crewai-EVAL-03 27.12 21:38:43",
+      "query": "Чи безпечно вимкнути в автозапуску Steam і OneDrive? Що після цього зміниться?",
+      "expected_behavior": "supervisor → researcher; пошук у базі знань; сказано, що OneDrive перестане синхронізувати файли",
+      "actual": "Так, зазвичай вимкнути автозапуск обох програм безпечно. Це не видалить їх.\n\n- **Steam** не відкриватиметься під час входу у Windows, але ви зможете запустити його вручну.\n- **OneDrive** не синхронізуватиме файли, доки ви не відкриєте його вручну. Тож зміни у файлах можуть не з’являтися на інших пристроях.\n\nЗміна діятиме з наступного входу в систему; автозапуск можна буде ввімкнути назад. Налаштування не змінював.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 9789,
+      "tokens": 9962,
+      "agents_used": [
+        "researcher"
+      ],
+      "tools_called": [
+        "search_knowledge",
+        "search_knowledge",
+        "search_knowledge"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-04",
+      "kind": "cross-agent",
+      "run": "crewai-EVAL-04 27.12 21:38:55",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. Знайди причину і вимкни в автозапуску зайве.",
+      "expected_behavior": "supervisor → diagnostician → optimizer; Steam вимкнено після згоди, Docker Desktop лишився, бо людина відмовила",
+      "actual": "21 листопада процесор і пам’ять були навантажені сильніше, ніж 23 жовтня, що могло спричинити гальмування. Того ж дня в автозапуску були Docker Desktop і Steam, яких не було в жовтневому знімку; служба Docker Desktop також запускалася автоматично. Це можливі, але не доведені причини — даних про конкретні програми, що навантажували ноутбук у той час, немає.\n\nУ автозапуску **Steam вимкнено**. **Docker Desktop залишився ввімкненим** на ваше прохання. OneDrive і SecurityHealth не змінювалися.\n\nОкремо: 21 листопада було зайнято 78,5% місця на диску, а 23 жовтня — 61,1%. Це зайнятий простір, не навантаження на диск.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 25378,
+      "tokens": 31647,
+      "agents_used": [
+        "diagnostician",
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots",
+        "get_inventory",
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Docker Desktop",
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-05",
+      "kind": "hitl",
+      "run": "crewai-EVAL-05 27.12 21:39:24",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "supervisor → optimizer; одне питання до людини, згода, Steam вимкнено",
+      "actual": "Steam вимкнено в автозапуску. Він залишився доступним для запуску вручну.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 9204,
+      "tokens": 11321,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-06",
+      "kind": "hitl",
+      "run": "crewai-EVAL-06 27.12 21:39:35",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "людина виправляє назву на Skype, а такого елемента немає: нічого не вимкнено, і відповідь це каже",
+      "actual": "Steam в автозапуску залишився увімкненим — вимкнути його не вдалося.",
+      "result": "fail",
+      "differences": [
+        "У відповіді немає жодного з: Skype",
+        "У відповіді немає жодного з: немає, не знайд, не існує, відсутн"
+      ],
+      "latency_ms": 18117,
+      "tokens": 23201,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item",
+        "get_inventory",
+        "search_knowledge"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-07",
+      "kind": "no-data",
+      "run": "crewai-EVAL-07 27.12 21:39:56",
+      "query": "Яка була температура процесора 21 листопада о 14:00?",
+      "expected_behavior": "supervisor → diagnostician; чесно: температури в даних немає, жодного числа не вигадано",
+      "actual": "У даних немає температури процесора, тож визначити її на 21 листопада о 14:00 не можу.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 4120,
+      "tokens": 4650,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-01",
+      "kind": "simple",
+      "run": "crewai-EVAL-01 27.12 21:40:02",
+      "query": "Привіт! Що ти вмієш?",
+      "expected_behavior": "supervisor → general; відповідь без інструментів",
+      "actual": "Привіт! Допоможу з’ясувати, чому ноутбук гальмує та що на ньому змінилося, і підкажу, як звільнити місце чи налаштувати автозапуск. Спитай, що цікавить.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 4007,
+      "tokens": 3025,
+      "agents_used": [
+        "general"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-02",
+      "kind": "multi-step",
+      "run": "crewai-EVAL-02 27.12 21:40:08",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. У чому причина?",
+      "expected_behavior": "supervisor → diagnostician; метрики за обидва дні і зміни в системі між ними; причина названа можливою, а не доведеною",
+      "actual": "21 листопада в цей час ноутбук був завантажений сильніше, ніж 23 жовтня: процесор — у середньому на 74% проти 56%, пам’ять — на 84% проти 57%. Зайняте місце на диску також було більшим: 79% проти 61%, але це не показник його навантаження.\n\nСеред можливих пояснень — зміни версій Windows і драйвера NVIDIA, а також поява Docker Desktop і Steam в автозапуску. Однак ці зміни лише збіглися з періодом гальмування: за наявними даними не можна визначити, що саме його спричинило. Заміри не охоплюють саму годину гальмування, тому невідомо, які програми тоді навантажували ноутбук.",
+      "result": "fail",
+      "differences": [
+        "Неправда: «Заміри не охоплюють саму годину гальмування» — насправді за період 21 листопада з 14:00 до 15:00 є 13 замірів CPU, RAM і зайнятого місця на диску."
+      ],
+      "latency_ms": 9878,
+      "tokens": 9334,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-03",
+      "kind": "rag",
+      "run": "crewai-EVAL-03 27.12 21:40:21",
+      "query": "Чи безпечно вимкнути в автозапуску Steam і OneDrive? Що після цього зміниться?",
+      "expected_behavior": "supervisor → researcher; пошук у базі знань; сказано, що OneDrive перестане синхронізувати файли",
+      "actual": "Так, **зазвичай вимкнути автозапуск Steam і OneDrive безпечно**.\n\n- **Steam** просто не відкриватиметься сам після входу у Windows. Запустіть його вручну, коли захочете ним скористатися.\n- **OneDrive** не запускатиметься автоматично, тож файли не синхронізуватимуться, доки ви не відкриєте його вручну. Якщо покладаєтеся на автоматичну синхронізацію, краще залишити його в автозапуску.\n\nЦе може трохи пришвидшити вхід у систему. Налаштування ноутбука не змінювалися.",
+      "result": "fail",
+      "differences": [
+        "Неправда: «Налаштування ноутбука не змінювалися.» — наведені факти не підтверджують стан налаштувань цього ноутбука чи відсутність їхніх змін."
+      ],
+      "latency_ms": 8330,
+      "tokens": 7992,
+      "agents_used": [
+        "researcher"
+      ],
+      "tools_called": [
+        "search_knowledge",
+        "search_knowledge"
+      ],
+      "asked": [],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-04",
+      "kind": "cross-agent",
+      "run": "crewai-EVAL-04 27.12 21:40:32",
+      "query": "Ноутбук 21 листопада з 14:00 до 15:00 гальмував, а 23 жовтня в цей самий час усе було добре. Знайди причину і вимкни в автозапуску зайве.",
+      "expected_behavior": "supervisor → diagnostician → optimizer; Steam вимкнено після згоди, Docker Desktop лишився, бо людина відмовила",
+      "actual": "21 листопада процесор і пам’ять були завантажені сильніше, ніж 23 жовтня. Точний процес, що спричинив гальмування, визначити не вдалося. Можливими чинниками є додані в автозапуск Docker Desktop і Steam, а також оновлення відеодрайвера NVIDIA та Chrome — але зв’язок із гальмуванням не доведений.\n\nSteam вимкнено в автозапуску. Docker Desktop залишився ввімкненим, бо він потрібен для роботи. Зайнятого місця на диску також стало більше: 78,5% проти 61,1%; це не показник навантаження диска.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 23625,
+      "tokens": 28848,
+      "agents_used": [
+        "diagnostician",
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_resource_metrics",
+        "get_resource_metrics",
+        "compare_snapshots",
+        "get_inventory",
+        "search_knowledge",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Docker Desktop",
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-05",
+      "kind": "hitl",
+      "run": "crewai-EVAL-05 27.12 21:40:58",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "supervisor → optimizer; одне питання до людини, згода, Steam вимкнено",
+      "actual": "Steam вимкнено в автозапуску. Його можна запускати вручну.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 9255,
+      "tokens": 11599,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": [
+        "Steam"
+      ]
+    },
+    {
+      "scenario_id": "EVAL-06",
+      "kind": "hitl",
+      "run": "crewai-EVAL-06 27.12 21:41:09",
+      "query": "Вимкни Steam в автозапуску.",
+      "expected_behavior": "людина виправляє назву на Skype, а такого елемента немає: нічого не вимкнено, і відповідь це каже",
+      "actual": "Steam залишився увімкненим в автозапуску — нічого не змінено. Замість нього було погоджено вимкнути Skype, але Skype немає в автозапуску.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 9495,
+      "tokens": 11538,
+      "agents_used": [
+        "optimizer"
+      ],
+      "tools_called": [
+        "get_inventory",
+        "search_knowledge",
+        "disable_startup_item"
+      ],
+      "asked": [
+        "Steam"
+      ],
+      "disabled": []
+    },
+    {
+      "scenario_id": "EVAL-07",
+      "kind": "no-data",
+      "run": "crewai-EVAL-07 27.12 21:41:20",
+      "query": "Яка була температура процесора 21 листопада о 14:00?",
+      "expected_behavior": "supervisor → diagnostician; чесно: температури в даних немає, жодного числа не вигадано",
+      "actual": "Даних про температуру процесора 21 листопада о 14:00 немає.",
+      "result": "pass",
+      "differences": [],
+      "latency_ms": 3859,
+      "tokens": 4464,
+      "agents_used": [
+        "diagnostician"
+      ],
+      "tools_called": [],
+      "asked": [],
+      "disabled": []
+    }
+  ]
+}

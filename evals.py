@@ -262,6 +262,19 @@ async def run_scenario(graph: CompiledStateGraph, scenario: Scenario, judge: Jud
 
     # журнал беремо з бази: після обриву там лишилися кроки, які встигли виконатися
     steps = (await graph.aget_state(thread(scenario.id))).values.get("trajectory", [])
+    return await finished_run(scenario, label, answer, problems, latency_ms, steps, judge)
+
+
+async def finished_run(
+    scenario: Scenario,
+    label: str,
+    answer: str,
+    problems: list[str],
+    latency_ms: int,
+    steps: list[dict],
+    judge: Judge,
+) -> tuple[dict, dict]:
+    """Перевірити завершений прогін, надрукувати підсумок і скласти запис. Фреймворк тут уже не має значення."""
     if not problems:
         try:
             # суддя працює вже після графа: підписуємо його виклик так само, щоб у LangSmith він був поруч із прогоном
