@@ -49,7 +49,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 | 2 | MAS у LangGraph (Завд. 1) | 30 | ✅ 25.12; схема в `docs/architecture.md` |
 | 3 | Guardrails і HITL (Завд. 4) | 15 | ✅ 26.12 |
 | 4 | Observability, evals, red-teaming, OWASP (Завд. 5) | 10 | ✅ 26.12 |
-| 5 | CrewAI і порівняння (Завд. 2, бонус) | 10 | 🔄 |
+| 5 | CrewAI і порівняння (Завд. 2, бонус) | 10 | ✅ 27.12 |
 | 6 | README, `requirements.txt`, чиста установка, архів `HW3_Прізвище.zip` | вимога здачі | 🔄 README, `requirements.txt`, публічний trace є; `crash`/`resume` свіжі; чиста установка через `uv` і `pip` — 825 тестів зелені; архів — з GitHub, після кроку 5 |
 
 ### Крок 1. MCP-сервер — 35 балів
@@ -106,7 +106,7 @@ START → input_guard → supervisor ─┬→ diagnostician ─┐
 - ✅ 5 б) агенти й менеджер: `GuardedTool`, `make_agent`, `build_crew`
 - ✅ 5 в) запуск питання й демо, перший живий прогін: діагност → оптимізатор, Steam вимкнено, Docker Desktop лишився
 - ✅ 5 г) `compare.py`: CrewAI на тих самих семи сценаріях, 18 із 21 (LangGraph — 21 із 21), таблиця в `docs/comparison.md`
-- 5 ґ) аналіз у README ← зараз
+- ✅ 5 ґ) розділ «LangGraph чи CrewAI» у README: виміри, оцінки, висновки
 
 Порівняння просить час розробки в хвилинах, тож час LangGraph-версії записуємо одразу: розділ «Час» нижче.
 
